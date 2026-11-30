@@ -85,8 +85,17 @@ def test_beispielnetz():
     assert sorted(netz.elemente) == ["E1", "L1", "L2", "M1", "T1", "T2"]
     assert "Beispielnetz" in _texte(at.success)
     assert len(at.info) == 0 and len(at.error) == 0 and len(at.warning) == 0
-    assert len(at.dataframe) == 5                         # Knoten, Elemente, Schutzstufen, Staffelung, Anlauf
+    # Knoten, Elemente, Schutzstufen, Hauptschutz, Schutzfunktionen (Ausklapper), Staffelung, Anlauf
+    assert len(at.dataframe) == 7 and len(at.expander) == 1
     assert len(at.dataframe[2].value) == 16               # 16 Schutzstufen wie im Adaptertest
+    # 30.11.2026: Rolle je Stufe und Hauptschutz je Betriebsmittel
+    stufen = at.dataframe[2].value
+    assert dict(zip(zip(stufen["Element"], stufen["Stufe"]), stufen["Rolle"]))[("T2", "I>> OS")] == "Hauptschutz"
+    haupt = at.dataframe[3].value.set_index("Element")
+    assert haupt.loc["T1", "Hauptschutz"] == "87T Differentialschutz"
+    assert haupt.loc["T2", "Hauptschutz"] == "Buchholz + UMZ (I>> OS)"
+    assert haupt.loc["M1", "Prüfung / Hinweis"].startswith("🟢 50-2 1204 A")
+    assert len(at.dataframe[4].value) > 40                # Inventur aller Funktionen
     assert any(c.type == "graphviz_chart" for c in at.main.children.values()) or \
         "graphviz_chart" in str(at._tree)
     print("Beispielnetz OK: Einlinienbild, 4 Tabellen, 16 Schutzstufen.")
@@ -215,7 +224,7 @@ def test_anlauf_tabelle():
 def test_staffelung():
     import konstanten_netz as KN
     at = _beispiel()
-    df = at.dataframe[3].value
+    df = at.dataframe[5].value
     assert len(df) == 7 and list(df["Ampel"]).count("🔴") == 6 and list(df["Ampel"]).count("🟢") == 1
     assert "Zuschlag AMZ [s]" in df.columns and set(df["Zuschlag AMZ [s]"]) == {"–"}   # Beispielnetz: 50-1 greift vor Ip
     assert "M1 → L1 → T1 (US) → T1 (OS) → E1" in _texte(at.caption)
@@ -223,7 +232,7 @@ def test_staffelung():
     # Sollabstand hochsetzen: das einzige gruene Paar (0,7 s) wird gelb, der Mindestwert bleibt
     at.number_input(key="netz_dt_soll").set_value(0.8).run()
     _keine_ausnahme(at)
-    df = at.dataframe[3].value
+    df = at.dataframe[5].value
     assert list(df["Ampel"]).count("🟡") == 1 and list(df["Ampel"]).count("🔴") == 6
     # Ohne Schutzstufen (alle Elemente ohne Parameter) kein Absturz, kein Staffel-Dataframe
     at.selectbox(key="netz_b_element").set_value("E1")
@@ -236,25 +245,26 @@ def test_staffelung():
 # ── 7. Staffelvorschlag (erst Strom, dann Zeit) ──────────────────────────────
 def test_staffelvorschlag():
     at = _beispiel()
-    assert len(at.dataframe) == 5 and len(at.expander) == 0   # ohne Schalter kein Vorschlag
+    assert len(at.dataframe) == 7 and len(at.expander) == 1   # ohne Schalter kein Vorschlag
     at.toggle(key="netz_vorschlag_an").set_value(True).run()
     _keine_ausnahme(at)
-    # Knoten, Elemente, Schutzstufen, Staffelung, Aenderungsliste + Details (Strom, Zeit, Gegenpruefung)
-    assert len(at.dataframe) == 9 and len(at.expander) == 1
-    liste = at.dataframe[4].value
+    # Knoten, Elemente, Schutzstufen, Hauptschutz, Schutzfunktionen, Staffelung, Aenderungsliste
+    # + Details (Strom, Zeit, Gegenpruefung)
+    assert len(at.dataframe) == 11 and len(at.expander) == 2
+    liste = at.dataframe[6].value
     assert len(liste) == 11 and list(liste["Größe"]).count("Ansprechwert") == 3   # 3 Stroeme, 8 Zeiten
     z = liste[(liste["Element"] == "L2") & (liste["Größe"] == "Ansprechwert")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("600 A (2,00 × IN)", "1701 A (5,67 × IN)")
     assert z["Warum"] == "1,2 × Ik max hinter T2 (OS)"
     z = liste[(liste["Element"] == "T1") & (liste["Stufe"] == "I> OS")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("0,50 s", "1,00 s") and z["Warum"].startswith("0,30 s über T1 (US)")
-    strom = at.dataframe[5].value
+    strom = at.dataframe[7].value
     assert len(strom) == 7 and list(strom["Änderung"]).count("✏️") == 3
     z = strom[(strom["Element"] == "T1") & (strom["Stufe"] == "I>> US")].iloc[0]
     assert z["Status"] == "nicht wirksam" and z["Änderung"] == ""
-    df = at.dataframe[6].value
+    df = at.dataframe[8].value
     assert len(df) == 16 and list(df["Änderung"]).count("✏️") == 8
-    assert len(at.dataframe[7].value) == 17                  # Stromstaffel und Empfindlichkeit
+    assert len(at.dataframe[9].value) == 17                  # Stromstaffel und Empfindlichkeit
     assert "Stromstaffelung nicht wirksam" in _texte(at.caption)
     assert "Motor-Tab-Fenster" not in _texte(at.warning)
     assert "passt nicht unter den Schutz des Netzbetreibers" in _texte(at.warning)
@@ -267,10 +277,10 @@ def test_staffelvorschlag():
     assert "f_I_Ph_HH_OS" not in netz.elemente["T2"].p      # unveraendert, nichts festgeschrieben
     assert netz.elemente["T1"].p["t_I_Ph"] == 1.0 and netz.elemente["T1"].p["t_I_Ph_US"] == 0.7
     assert netz.elemente["T2"].p["t_I_Ph_US"] == 0.5        # US-Endpunkt explizit festgehalten
-    staffel = at.dataframe[3].value
+    staffel = at.dataframe[5].value
     assert list(staffel["Ampel"]).count("🟢") == 6 and list(staffel["Ampel"]).count("🟡") == 1
     # Der Vorschlag ist jetzt deckungsgleich mit dem Netz: keine Aenderungsliste mehr
-    assert "Keine Änderung nötig" in _texte(at.caption) and len(at.dataframe) == 8
+    assert "Keine Änderung nötig" in _texte(at.caption) and len(at.dataframe) == 10
     print("Staffelvorschlag OK: Änderungsliste, Details, Übernahme, danach 6 grün und der Netzbetreiber gelb.")
 
 
@@ -283,9 +293,9 @@ def test_ring():
     assert at.radio(key="netz_ring_ik_quelle").value == "Berechnet je Lage"
     at.radio(key="netz_ring_ik_quelle").set_value("Eingegeben (gleich in allen Lagen)").run()
     _keine_ausnahme(at)
-    # Knoten, Elemente, Schutzstufen, Staffelung, Ringlagen (ohne Schalter)
-    assert len(at.dataframe) == 6
-    lagen = at.dataframe[4].value
+    # Knoten, Elemente, Schutzstufen, Hauptschutz, Schutzfunktionen, Staffelung, Ringlagen
+    assert len(at.dataframe) == 8
+    lagen = at.dataframe[6].value
     assert sorted(lagen["Trennstelle"].str.replace(" (aktuell)", "", regex=False)) == ["K34", "L1", "L2"]
     assert list(lagen["Trennstelle"]).count("K34 (aktuell)") == 1
     assert set(lagen["Ampel"]) == {"🔴"}
@@ -293,32 +303,32 @@ def test_ring():
     # Ringvorschlag: Aenderungsliste, Ergebnis je Lage, Details
     at.toggle(key="netz_ring_vorschlag_an").set_value(True).run()
     _keine_ausnahme(at)
-    assert len(at.dataframe) == 9 and len(at.expander) == 1
-    liste = at.dataframe[5].value
+    assert len(at.dataframe) == 11 and len(at.expander) == 2
+    liste = at.dataframe[7].value
     assert len(liste) == 12
     z = liste[(liste["Element"] == "L2") & (liste["Größe"] == "Ansprechwert")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("600 A (2,00 × IN)", "1701 A (5,67 × IN)")
     assert z["Warum"] == "Lage K34: 1,2 × Ik max hinter T2 (OS)"
     z = liste[(liste["Element"] == "T1") & (liste["Stufe"] == "I> OS")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("0,50 s", "1,00 s")
-    nachher = at.dataframe[6].value
+    nachher = at.dataframe[8].value
     assert set(nachher["Ampel"]) == {"🟡"} and len(nachher) == 3
-    assert len(at.dataframe[7].value) == 21                  # alle Werte in den Details
+    assert len(at.dataframe[9].value) == 21                  # alle Werte in den Details
     _klick(at, "netz_ring_uebernehmen")
     assert "Ringvorschlag übernommen: 12 Werte in 4 Elementen" in _texte(at.success)
     netz = at.session_state["netz_modell"]
     assert netz.elemente["L1"].p["iph_hh"] == 5.67 and netz.elemente["L2"].p["iph_hh"] == 5.67
     assert netz.elemente["T1"].p["f_I_Ph_HH_US"] == 8.84
-    assert set(at.dataframe[4].value["Ampel"]) == {"🟡"}                 # Ist-Zustand jetzt in allen Lagen gelb
+    assert set(at.dataframe[6].value["Ampel"]) == {"🟡"}                 # Ist-Zustand jetzt in allen Lagen gelb
     assert "Keine Änderung nötig, die Werte im Netz gelten bereits in allen Lagen" in _texte(at.caption)
     assert len([b for b in at.button if b.key == "netz_ring_uebernehmen"]) == 0
     # Einzelvorschlag im Ring: weiter nutzbar, gilt nur fuer die aktuelle Lage
     at.toggle(key="netz_vorschlag_an").set_value(True).run()
     _keine_ausnahme(at)
-    assert len(at.expander) == 2
+    assert len(at.expander) == 3
     # Strahlennetz zeigt keinen Ringblock
     at = _beispiel()
-    assert len(at.dataframe) == 5
+    assert len(at.dataframe) == 7
     print("Ring OK: Lagentabelle, Änderungsliste, Übernahme, danach alle Lagen gelb.")
 
 
@@ -333,14 +343,14 @@ def test_ring_ik_quelle():
     at.toggle(key="netz_ring_vorschlag_an").set_value(True).run()
     _keine_ausnahme(at)
     assert "je Trennstellenlage aus der Kurzschlussrechnung" in _texte(at.caption)
-    berechnet = at.dataframe[5].value
+    berechnet = at.dataframe[7].value
     # andere Quelle, anderer Vorschlag (T1 I> OS: 1,0 s mit eingegebenen, 1,7 s mit berechneten Werten)
     z = berechnet[(berechnet["Element"] == "T1") & (berechnet["Stufe"] == "I> OS")].iloc[0]
     assert z["neu"] == "1,70 s"
     at.radio(key="netz_ring_ik_quelle").set_value("Eingegeben (gleich in allen Lagen)").run()
     _keine_ausnahme(at)
     assert "je Trennstellenlage aus der Kurzschlussrechnung" not in _texte(at.caption)
-    eingegeben = at.dataframe[5].value
+    eingegeben = at.dataframe[7].value
     z = eingegeben[(eingegeben["Element"] == "T1") & (eingegeben["Stufe"] == "I> OS")].iloc[0]
     assert z["neu"] == "1,00 s"
     assert at.session_state["netz_modell"].to_dict() == vorher            # nur Rechennetz, nie das Modell
@@ -359,26 +369,41 @@ def test_ring_ik_quelle():
 def test_kurzschluss_anzeige():
     at = _beispiel()
     vorher = at.session_state["netz_modell"].to_dict()
-    staffel_vorher = at.dataframe[3].value.to_dict()
+    staffel_vorher = at.dataframe[5].value.to_dict()
     at.toggle(key="netz_ik_an").set_value(True).run()
     _keine_ausnahme(at)
-    # zwei Tabellen mehr (Vergleich, Impedanzen im Expander), dahinter alles wie bisher
-    assert len(at.dataframe) == 7 and len(at.expander) == 1
+    # vier Tabellen mehr (Vergleich; Fehlerarten: Uebersicht und je Knoten; Impedanzen), zwei
+    # Expander (Fehlerarten, Details), dahinter alles wie bisher
+    assert len(at.dataframe) == 11 and len(at.expander) == 3
     assert len(at.error) == 0 and len(at.warning) == 0
     df = at.dataframe[2].value.set_index("Knoten")
-    assert df.loc["K2", "Ik″ max eingegeben [kA]"] == "11,10"
+    assert df.loc["K2", "Ik″ max 3-pol. eingegeben [kA]"] == "11,10"
     # 25.11.2026: Ik max mit Motoren (Norm 7.1.2 e), Ik min mit Endtemperatur (Gl. 32)
-    assert df.loc["K2", "Ik″ max berechnet [kA]"] == "11,04" and df.loc["K2", "Abw. max"] == "−0,6 %"
-    assert df.loc["K4", "Ik min berechnet [kA]"] == "5,74"
-    assert df.loc["K3", "Ik″ max nur Netz [kA]"] == "9,27"
-    assert df.loc["K5", "Ik min eingegeben [kA]"] == "–"
-    assert df.loc["K5", "Staffelung rechnet mit"] == "berechnet: Ik min"
+    assert (df.loc["K2", "Ik″ max 3-pol. berechnet [kA]"] == "11,04"
+            and df.loc["K2", "Abw. max"] == "−0,6 %")
+    assert df.loc["K4", "Ik″ min 2-pol. berechnet [kA]"] == "5,74"
+    assert df.loc["K3", "Ik″ max 3-pol. nur Netz [kA]"] == "9,27"
+    assert df.loc["K5", "Ik″ min 2-pol. eingegeben [kA]"] == "–"
+    assert df.loc["K5", "Staffelung rechnet mit"] == "berechnet: Ik″ min 2-pol."
     assert set(df.drop("K5")["Staffelung rechnet mit"]) == {"eingegeben"}
-    assert "K5 Ik min 24,66 kA" in _texte(at.caption)
-    assert len(at.dataframe[3].value) == 6                           # Impedanzen: E1, L1, L2, M1, T1, T2
+    assert "K5 Ik″ min 2-pol. 24,66 kA" in _texte(at.caption)
+    # 30.11.2026: Fehlerarten nach DIN EN 60909-0 (7.1.1 Bild 7, 7.4, 7.5)
+    uebersicht = at.dataframe[3].value
+    assert list(uebersicht["Größe"])[:3] == ["Ik″ max 3-pol.", "Ik″ max 3-pol. nur Netz",
+                                             "Ik″ min 2-pol."]
+    fa = at.dataframe[4].value.set_index("Knoten")
+    assert fa.loc["K2", "größter Leiterstrom"] == "dreipolig" and fa.loc["K2", "größter Erdstrom"] == "–"
+    assert fa.loc["K5", "größter Leiterstrom"] == "einpolig"
+    assert fa.loc["K5", "größter Erdstrom"] == "zweipolig mit Erdberührung"
+    assert fa.loc["K5", "Ik″ 3-pol. [kA]"] == "35,30" and fa.loc["K5", "Ik1″ 1-pol. [kA]"] == "37,29"
+    assert fa.loc["K5", "IkE2E″ Erde [kA]"] == "39,50"
+    hinweise = _texte(at.caption)
+    assert "K5: größter Leiterstrom einpolig 37,29 kA (+5,6 % zu dreipolig)" in hinweise
+    assert "K2: größter" not in hinweise                              # 10 kV isoliert: dreipolig
+    assert len(at.dataframe[5].value) == 6                           # Impedanzen: E1, L1, L2, M1, T1, T2
     # Das Modell bleibt auf den eingegebenen Werten, die Zeitstaffelung aendert sich nicht
     assert at.session_state["netz_modell"].to_dict() == vorher
-    assert at.dataframe[5].value.to_dict() == staffel_vorher
+    assert at.dataframe[9].value.to_dict() == staffel_vorher
     # Vorschlag mit eingeschalteter Rechnung: Uebernahme schreibt ins Modell, Ik bleibt
     at.toggle(key="netz_vorschlag_an").set_value(True).run()
     _keine_ausnahme(at)
@@ -396,9 +421,9 @@ def test_kurzschluss_ring():
     at.radio(key="netz_ring_ik_quelle").set_value("Eingegeben (gleich in allen Lagen)").run()
     at.toggle(key="netz_ik_an").set_value(True).run()
     _keine_ausnahme(at)
-    # Vergleich, Lagen, Impedanzen zusaetzlich zu den fuenf Tabellen des Rings
-    assert len(at.dataframe) == 9 and len(at.expander) == 1
-    lagen = at.dataframe[3].value.set_index("Schaltzustand")
+    # Vergleich, Fehlerarten (2), Lagen, Impedanzen zusaetzlich zu den fuenf Tabellen des Rings
+    assert len(at.dataframe) == 13 and len(at.expander) == 3
+    lagen = at.dataframe[5].value.set_index("Schaltzustand")
     assert list(lagen.index)[1:] == ["K34 offen", "L1 offen", "L2 offen", "Ring geschlossen"]
     # 25.11.2026: mit Motoren aendern sich auch K1 und K2 je Lage (Motorbeitrag ueber den Ring)
     assert list(lagen.columns) == ["K1", "K2", "K3", "K4", "K5"]
@@ -406,7 +431,8 @@ def test_kurzschluss_ring():
     assert lagen.loc["L2 offen", "K4"] == "10,10 / 6,78"
     assert lagen.loc["L1 offen", "K3"] == lagen.loc["L1 offen", "K4"] == "8,81 / 5,74"
     warn = _texte(at.warning)
-    assert "K4 Ik max in Lage „L2 offen“" in warn and "K3 Ik min in Lage „L1 offen“" in warn
+    assert ("K4 Ik″ max 3-pol. in Lage „L2 offen“" in warn
+            and "K3 Ik″ min 2-pol. in Lage „L1 offen“" in warn)
     assert "rechnet weiter mit den eingegebenen Werten" in warn
     # Ringvorschlag mit eingeschalteter Rechnung laeuft und schreibt ins Modell
     at.toggle(key="netz_ring_vorschlag_an").set_value(True).run()
@@ -424,7 +450,7 @@ def test_staffeldiagramm():
     import json
     at = _beispiel()
     diagramme = at.get("vega_lite_chart")
-    assert len(diagramme) == 1 and len(at.dataframe) == 5            # Diagramm zaehlt nicht als Tabelle
+    assert len(diagramme) == 1 and len(at.dataframe) == 7            # Diagramm zaehlt nicht als Tabelle
     wahl = at.selectbox(key="netz_diag_pfad")
     assert len(wahl.options) == 2 and wahl.options[0] == "M1 → L1 → T1 (US) → T1 (OS) → E1"
     spec = json.loads(diagramme[0].proto.spec)
@@ -447,7 +473,7 @@ def test_staffeldiagramm():
     # Ring-Beispiel: Diagramm der aktuellen Lage
     at = _start()
     _klick(at, "netz_btn_beispiel_ring")
-    assert len(at.get("vega_lite_chart")) == 1 and len(at.dataframe) == 6
+    assert len(at.get("vega_lite_chart")) == 1 and len(at.dataframe) == 8
     # Leeres Netz: kein Diagramm
     assert len(_start().get("vega_lite_chart")) == 0
     print("Staffeldiagramm OK: Ist-Zustand, Pfadauswahl, Vorschlag im selben Pfad.")
@@ -712,11 +738,11 @@ def test_parameter_editor_typen_und_entwurf():
 # ── 14. Einstellliste ────────────────────────────────────────────────────────
 def test_einstellliste_ist_und_vorschlag():
     at = _beispiel()
-    assert len(at.dataframe) == 5 and len(at.get("download_button")) == 1   # nur Netz speichern, Liste aus
+    assert len(at.dataframe) == 7 and len(at.get("download_button")) == 1   # nur Netz speichern, Liste aus
     at.toggle(key="netz_liste_an").set_value(True).run()
     _keine_ausnahme(at)
-    assert len(at.dataframe) == 6 and len(at.get("download_button")) == 2
-    liste = at.dataframe[5].value
+    assert len(at.dataframe) == 8 and len(at.get("download_button")) == 2
+    liste = at.dataframe[7].value
     assert len(liste) == 16 and "geändert" not in liste.columns          # Ist-Liste ohne Vorschlagsspalten
     z = liste[(liste["Element"] == "T1") & (liste["Stufe"] == "I> OS")].iloc[0]
     assert z["Adresse Ansprechwert"] == "Adr.2014" and z["Wandler"] == "150/1 A"
@@ -771,7 +797,7 @@ def test_erdfehler_abschnitt():
     bereiche = tabellen[0]
     z = bereiche[bereiche["Bereich (Knoten)"] == "K2, K3, K4"].iloc[0]
     assert z["Sternpunkt"] == "niederohmig" and "Sternpunktbildner an K2" in z["Erdung"]
-    assert z["Ik1 max [kA]"] == "2,18" and z["Ik1 min [kA]"] == "1,59"
+    assert z["Ik1″ max 1-pol. [kA]"] == "2,18" and z["Ik1″ min 1-pol. [kA]"] == "1,59"
     paare = [t for t in tabellen if "oben (Erdung)" in t.columns][0]
     assert set(zip(paare["unten (Fehler)"], paare["oben (Erdung)"])) == {("M1", "L1"), ("M2", "L2")}
     assert "Erdstaffelung: Prüfen!" in _texte(at.markdown)

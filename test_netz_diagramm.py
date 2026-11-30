@@ -110,11 +110,13 @@ def test_amz_und_anzeigegrenze():
 def test_marken():
     ds = D.erzeuge_diagramme(_netz())
     m = {x.text: x.I_bez_A for x in ds[0].marken}
-    assert m == {"Ik max K3": 10200.0, "Ik min K3": 6800.0, "Ik max K2": 11100.0, "Ik min K2": 7500.0}
-    assert any("Ik max K1" in x.text and "174900" in x.text for x in ds[0].meldungen)
+    # 30.11.2026: Marken mit Fehlerart (KN.IK_MAX / KN.IK_MIN)
+    assert m == {"Ik″ max 3-pol. K3": 10200.0, "Ik″ min 2-pol. K3": 6800.0,
+                 "Ik″ max 3-pol. K2": 11100.0, "Ik″ min 2-pol. K2": 7500.0}
+    assert any("Ik″ max 3-pol. K1" in x.text and "174900" in x.text for x in ds[0].meldungen)
     # 0,4-kV-Knoten auf 10 kV bezogen: 35,4 kA * 0,4 / 10 = 1416 A, kein Ik min eingegeben
     m = {x.text: x.I_bez_A for x in ds[1].marken}
-    assert _nah(m["Ik max K5"], 1416.0) and "Ik min K5" not in m
+    assert _nah(m["Ik″ max 3-pol. K5"], 1416.0) and "Ik″ min 2-pol. K5" not in m
     assert round(_kurve(ds[1], "T2 (US)").punkte[-1][0]) == 1416    # Kurve endet dort
     print("Marken OK: Ik je Messknoten, K1 außerhalb gemeldet, K5 auf 10 kV bezogen.")
 

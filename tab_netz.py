@@ -53,10 +53,12 @@ import netz_formular
 import netz_kurzschluss
 import netz_parameter
 import netz_ring
+import netz_schutzrollen
 import netz_selektivitaet
 import netz_stromstaffel
 import netz_topologie
 from netz_formular import ELEMENT_LEER, KNOTEN_LEER, OHNE
+from netz_kurzschluss import IK1_MAX, IK1_MIN, IK_MAX, IK_MAX_NETZ, IK_MIN
 from netz_modell import ELEMENTTYPEN, STERNPUNKTE, ModellFehler, Netz
 from ui import grphead, inject_css, pill
 from utils import AMPEL_EMOJI, de
@@ -239,9 +241,11 @@ def _form_knoten(netz: Netz) -> None:
         d, e, f = st.columns(3)
         stp = d.selectbox("Sternpunktbehandlung", STERNPUNKTE, format_func=STERNPUNKT_TEXT.get,
                           key="netz_k_stp")
-        ikmax = e.number_input("Ik″ max [kA]", min_value=0.0, value=None, step=0.5,
+        ikmax = e.number_input(f"{IK_MAX} [kA]", min_value=0.0, value=None, step=0.5,
+                               help="Größter dreipoliger Anfangs-Kurzschlusswechselstrom (c max, "
+                                    "mit den Motoren). Er begrenzt die Staffelung nach oben.",
                                key="netz_k_ikmax", placeholder="optional")
-        ikmin = f.number_input("Ik min 2-pol. [kA]", min_value=0.0, value=None, step=0.5,
+        ikmin = f.number_input(f"{IK_MIN} [kA]", min_value=0.0, value=None, step=0.5,
                                help="Kleinster zweipoliger Kurzschlussstrom (Tool-Vorgabe). "
                                     "Er geht in die Empfindlichkeitsprüfung ein.",
                                key="netz_k_ikmin", placeholder="optional")
@@ -396,9 +400,9 @@ def _form_bearbeiten(netz: Netz) -> None:
             d, e, f = st.columns(3)
             stp = d.selectbox("Sternpunktbehandlung", STERNPUNKTE, format_func=STERNPUNKT_TEXT.get,
                               key=EK_KEYS["sternpunkt"])
-            ikmax = e.number_input("Ik″ max [kA]", min_value=0.0, value=None, step=0.5,
+            ikmax = e.number_input(f"{IK_MAX} [kA]", min_value=0.0, value=None, step=0.5,
                                    key=EK_KEYS["Ik_max_kA"], placeholder="optional")
-            ikmin = f.number_input("Ik min 2-pol. [kA]", min_value=0.0, value=None, step=0.5,
+            ikmin = f.number_input(f"{IK_MIN} [kA]", min_value=0.0, value=None, step=0.5,
                                    key=EK_KEYS["Ik_min_kA"], placeholder="optional")
             ie = st.number_input("Erdfehlerstrom-Begrenzung [A] (nur niederohmig)", min_value=0.0,
                                  value=None, step=100.0, key=EK_KEYS["I_E_begr_A"],
@@ -508,8 +512,8 @@ def _bearbeiten(netz: Netz) -> None:
     st.dataframe(pd.DataFrame([{
         "Knoten": k.id, "Bezeichnung": k.name, "UN [kV]": de(k.UN_kV, 1),
         "Sternpunkt": STERNPUNKT_TEXT[k.sternpunkt],
-        "Ik″ max [kA]": "–" if k.Ik_max_kA is None else de(k.Ik_max_kA, 1),
-        "Ik min 2-pol. [kA]": "–" if k.Ik_min_kA is None else de(k.Ik_min_kA, 1),
+        f"{IK_MAX} [kA]": "–" if k.Ik_max_kA is None else de(k.Ik_max_kA, 1),
+        f"{IK_MIN} [kA]": "–" if k.Ik_min_kA is None else de(k.Ik_min_kA, 1),
         "Erdung": (f"hier, begrenzt auf {de(k.I_E_begr_A, 0)} A"
                    if k.I_E_begr_A is not None and k.sternpunkt == "niederohmig" else "–"),
     } for k in sorted(knoten.values(), key=lambda k: k.id)]), width="stretch", hide_index=True)
@@ -560,17 +564,17 @@ def _kurzschluss(netz: Netz):
     _meldungen(meld)
     gilt = {}
     for e in ergaenzt:
-        gilt.setdefault(e.knoten, []).append("Ik max" if e.groesse == "max" else "Ik min")
+        gilt.setdefault(e.knoten, []).append(netz_kurzschluss.bezeichnung(e.groesse))
 
     def zeile(kid):
         r, vmax, vmin = akt.knoten[kid], vgl[(kid, "max")], vgl[(kid, "min")]
         return {
             "Knoten": kid, "UN [kV]": de(r.UN_kV, 1),
-            "Ik″ max eingegeben [kA]": _ka(vmax.eingegeben_kA),
-            "Ik″ max berechnet [kA]": _ka(vmax.berechnet_kA), "Abw. max": _abw(vmax),
-            "Ik min eingegeben [kA]": _ka(vmin.eingegeben_kA),
-            "Ik min berechnet [kA]": _ka(vmin.berechnet_kA), "Abw. min": _abw(vmin),
-            "Ik″ max nur Netz [kA]": _ka(r.Ik_max_ohne_Motor_kA),
+            f"{IK_MAX} eingegeben [kA]": _ka(vmax.eingegeben_kA),
+            f"{IK_MAX} berechnet [kA]": _ka(vmax.berechnet_kA), "Abw. max": _abw(vmax),
+            f"{IK_MIN} eingegeben [kA]": _ka(vmin.eingegeben_kA),
+            f"{IK_MIN} berechnet [kA]": _ka(vmin.berechnet_kA), "Abw. min": _abw(vmin),
+            f"{IK_MAX_NETZ} [kA]": _ka(r.Ik_max_ohne_Motor_kA),
             "Staffelung rechnet mit": ("berechnet: " + ", ".join(gilt[kid])) if kid in gilt
                                       else "eingegeben",
         }
@@ -578,8 +582,9 @@ def _kurzschluss(netz: Netz):
     st.dataframe(pd.DataFrame([zeile(k) for k in sorted(akt.knoten)]),
                  width="stretch", hide_index=True)
     titel = "" if akt.art == netz_kurzschluss.AKTUELL else f" Lage: {akt.bezeichnung}."
-    st.caption("Ik″ max dreipolig mit den Motoren, die gleichzeitig laufen (DIN EN 60909-0, "
-               "7.1.2 e), „nur Netz“ zum Vergleich. Ik min zweipolig, ohne Motoren, mit der "
+    st.caption("Ik″ max 3-pol.: dreipoliger Fehler mit den Motoren, die gleichzeitig laufen "
+               "(DIN EN 60909-0, 7.1.2 e), „nur Netz“ zum Vergleich. Ik″ min 2-pol.: zweipoliger "
+               "Fehler, ohne Motoren, mit der "
                "Leitertemperatur am Ende des Kurzschlusses (Gl. 32, Details unten). Ein Motor, "
                "der nicht gleichzeitig läuft, wird im Parameter-Editor ausgenommen. "
                "Abweichung = berechnet gegen eingegeben, ⚠️ ab "
@@ -587,8 +592,9 @@ def _kurzschluss(netz: Netz):
                + titel)
     if ergaenzt:
         st.caption("Ohne Eingabewert, deshalb berechnet in der Staffelung verwendet: "
-                   + ", ".join(f"{e.knoten} {'Ik max' if e.groesse == 'max' else 'Ik min'} "
+                   + ", ".join(f"{e.knoten} {netz_kurzschluss.bezeichnung(e.groesse)} "
                                f"{de(e.wert_kA, 2)} kA" for e in ergaenzt) + ".")
+    _fehlerarten(akt)
 
     if len(zustaende) > 1:
         _kurzschluss_lagen(netz, zustaende)
@@ -616,6 +622,32 @@ def _ring_ik_ersetzen() -> bool:
     return st.session_state.get(RING_IK, RING_IK_BERECHNET) != RING_IK_EINGEGEBEN
 
 
+def _fehlerarten(akt) -> None:
+    """
+    Normpruefung der Fehlerart (DIN EN 60909-0, 7.1.1 Bild 7, 7.4, 7.5): Hinweise direkt sichtbar,
+    die Uebersicht 'welcher Strom wofuer' und die Werte je Knoten im Ausklapper. Nur Anzeige,
+    die Staffelung aendert sich nicht (Rechnung in netz_kurzschluss.fehlerarten).
+    """
+    fa = netz_kurzschluss.fehlerarten(akt)
+    _meldungen(netz_kurzschluss.fehlerart_meldungen(fa))
+    with st.expander("Welcher Strom wofür (Fehlerarten nach DIN EN 60909-0)"):
+        st.dataframe(pd.DataFrame(netz_kurzschluss.stromuebersicht()), width="stretch",
+                     hide_index=True)
+        if fa:
+            st.dataframe(pd.DataFrame([{
+                "Knoten": kid, "UN [kV]": de(f.UN_kV, 1),
+                "Ik″ 3-pol. [kA]": _ka(f.Ik3_kA), "Ik″ 2-pol. [kA]": _ka(f.Ik2_kA),
+                "Ik1″ 1-pol. [kA]": _ka(f.Ik1_kA),
+                "Ik2E″ Leiter [kA]": _ka(f.Ik2E_kA), "IkE2E″ Erde [kA]": _ka(f.IkE2E_kA),
+                "|Z0/Z1|": "–" if f.Z0_Z1 is None else de(abs(f.Z0_Z1), 2),
+                "größter Leiterstrom": f.leiter_max[0],
+                "größter Erdstrom": "–" if f.erde_max is None else f.erde_max[0],
+            } for kid, f in fa.items()]), width="stretch", hide_index=True)
+        st.caption("Werte je Knoten: alle mit c max und Sk″ max, mit Motoren, für den aktuellen "
+                   "Schaltzustand. 1-polig und 2-polig mit Erdberührung nur in geerdeten "
+                   "Bereichen. " + netz_kurzschluss.FEHLERART_ERKLAERUNG)
+
+
 def _kurzschluss_lagen(netz: Netz, zustaende) -> None:
     """Ring: berechnete Werte je Trennstellenlage, nur fuer Knoten, deren Wert sich aendert."""
     kn = netz.knoten
@@ -633,7 +665,7 @@ def _kurzschluss_lagen(netz: Netz, zustaende) -> None:
     if not wechselnd:
         st.caption("Im Ring ändert sich kein berechneter Wert mit der Trennstellenlage.")
         return
-    st.markdown("**Berechnet je Trennstellenlage** (Ik″ max / Ik min 2-pol. in kA)")
+    st.markdown(f"**Berechnet je Trennstellenlage** ({IK_MAX} / {IK_MIN} in kA)")
     zeilen = [{"Schaltzustand": "eingegeben (gilt in der Staffelung für alle Lagen)",
                **{k: f"{_ka(kn[k].Ik_max_kA)} / {_ka(kn[k].Ik_min_kA)}" for k in wechselnd}}]
     hinweise = []
@@ -645,7 +677,7 @@ def _kurzschluss_lagen(netz: Netz, zustaende) -> None:
         for v in netz_kurzschluss.vergleiche(netz, z):
             if v.knoten in wechselnd and v.auffaellig:
                 hinweise.append(
-                    f"{v.knoten} {'Ik max' if v.groesse == 'max' else 'Ik min'} in Lage "
+                    f"{v.knoten} {netz_kurzschluss.bezeichnung(v.groesse)} in Lage "
                     f"„{z.bezeichnung}“: berechnet {de(v.berechnet_kA, 2)} kA, eingegeben "
                     f"{de(v.eingegeben_kA, 2)} kA ({_abw(v).replace(' ⚠️', '')})")
     st.dataframe(pd.DataFrame(zeilen), width="stretch", hide_index=True)
@@ -672,17 +704,50 @@ def _schutzstufen(netz: Netz, topo):
     if not erg.stufen:
         st.caption("Noch keine Schutzstufen. Elemente brauchen Parameter aus den Tabs.")
         return None
+    rollen = netz_schutzrollen.ermittle(netz, erg)
     st.caption("Werte aus den Rechenkernen der Tabs (Werksvoreinstellung, sofern im Tab nicht "
                "geändert). Die Zeiten werden im nächsten Abschnitt gegeneinander gestaffelt.")
     st.dataframe(pd.DataFrame([{
-        "Element": s.element, "Stufe": s.stufe, "ANSI": s.ansi, "Messort": s.messort,
+        "Element": s.element, "Stufe": s.stufe,
+        "Rolle": netz_schutzrollen.rolle_der_stufe(rollen, s.element, s.stufe),
+        "ANSI": s.ansi, "Messort": s.messort,
         "UN [kV]": de(s.UN_kV, 1), "I prim. [A]": de(s.I_prim_A, 1), "Kennlinie": s.kennlinie,
         "t [s]": "–" if s.t_s is None else de(s.t_s, 2),
         "T-Mult.": "–" if s.T_mult is None else de(s.T_mult, 2),
         "aktiv": "ja" if s.aktiv else "nein", "Herkunft": s.quelle,
     } for s in sorted(erg.stufen, key=lambda s: (-s.UN_kV, s.element, s.stufe))]),
         width="stretch", hide_index=True)
+    _hauptschutz(rollen)
     return erg
+
+
+def _hauptschutz(rollen) -> None:
+    """Hauptschutz je Betriebsmittel (sichtbar) und die Inventur aller Funktionen (Ausklapper)."""
+    if not rollen.hauptschutz:
+        return
+    st.markdown("**Hauptschutz je Betriebsmittel**")
+    st.dataframe(pd.DataFrame([{
+        "Element": h.element, "Bezeichnung": h.name, "Gerät": h.geraet,
+        "Hauptschutz": h.hauptschutz, "im Netz": h.im_netz,
+        "Prüfung / Hinweis": (f"{AMPEL_EMOJI.get(h.status, '')} " if h.status in AMPEL_EMOJI
+                              else "") + h.pruefung,
+    } for h in rollen.hauptschutz]), width="stretch", hide_index=True)
+    _meldungen(rollen.meldungen)
+    st.caption("Der Hauptschutz soll jeden Fehler im eigenen Betriebsmittel zuerst klären. Ein "
+               "Differentialschutz (87T, 87L) löst nur bei Fehlern zwischen seinen Wandlern aus "
+               "und wird deshalb nicht gestaffelt. Die Überstromstufen (50/51) sehen auch Fehler "
+               "weiter hinten. Sie werden gestaffelt, beim kleinen Trafo und beim Motor ist eine "
+               "von ihnen selbst der Hauptschutz. Herleitung: docs/tool_vorgabe_schutzrollen.md.")
+    with st.expander("Alle Schutzfunktionen der Tabs: Rolle und Behandlung im Netz"):
+        st.dataframe(pd.DataFrame([{
+            "Element": f.element, "Gerät": f.geraet, "Funktion": f.funktion, "Rolle": f.rolle,
+            "im Netz": f.im_netz, "Stufen im Netz": ", ".join(f.stufen) or "–",
+            "Begründung": f.begruendung or "–",
+        } for f in rollen.funktionen]), width="stretch", hide_index=True)
+        st.caption("Inventur aus den Rechenkernen (Funktionen schutz_* in calc_trafo, "
+                   "calc_leitung, calc_motor). Gestaffelt werden nur die Stufen in der Spalte "
+                   "„Stufen im Netz“. Die Einstellwerte aller anderen Funktionen bleiben so, wie "
+                   "sie im jeweiligen Tab berechnet sind.")
 
 
 # ── 6. Zeitstaffelung ────────────────────────────────────────────────────────
@@ -1026,7 +1091,7 @@ def _erdfehler(netz: Netz, adapter, ziel: Netz, dt_soll: float):
     st.dataframe(pd.DataFrame([{
         "Bereich (Knoten)": b.name, "UN [kV]": de(b.UN_kV, 1),
         "Sternpunkt": _STP_KURZ.get(b.sternpunkt, b.sternpunkt), "Erdung": b.erdung or "–",
-        "Ik1 max [kA]": _ka(b.Ik1_max_kA), "Ik1 min [kA]": _ka(b.Ik1_min_kA),
+        f"{IK1_MAX} [kA]": _ka(b.Ik1_max_kA), f"{IK1_MIN} [kA]": _ka(b.Ik1_min_kA),
         "Bewertung": b.text,
     } for b in ef.bereiche]), width="stretch", hide_index=True)
     st.caption("Ein Bereich ist eine galvanisch verbundene Spannungsebene. Ein Trafo mit "
@@ -1039,8 +1104,8 @@ def _erdfehler(netz: Netz, adapter, ziel: Netz, dt_soll: float):
     with st.expander("Details: Ik1 je Knoten und Nullimpedanzen"):
         st.dataframe(pd.DataFrame([{
             "Knoten": kid, "UN [kV]": de(r.UN_kV, 1),
-            "Ik1 max [kA]": _ka(r.Ik1_max_kA), "Ik1 min [kA]": _ka(r.Ik1_min_kA),
-            "Ik″ max 3-pol. [kA]": _ka(r.Ik_max_kA),
+            f"{IK1_MAX} [kA]": _ka(r.Ik1_max_kA), f"{IK1_MIN} [kA]": _ka(r.Ik1_min_kA),
+            f"{IK_MAX} [kA]": _ka(r.Ik_max_kA),
             "Z0 am Knoten": netz_kurzschluss.polar_text(r.Z0_max_Ohm), "Erdung": r.erdung,
         } for kid, r in sorted(ks.knoten.items())]), width="stretch", hide_index=True)
         if ks.impedanzen0:

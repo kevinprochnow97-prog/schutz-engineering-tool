@@ -1,12 +1,13 @@
 # Tool-Vorgabe: Kurzschlussströme aus den Netzdaten
 
-Stand: 25.11.2026 | Gilt für `netz_kurzschluss.py`, die Konstanten im Abschnitt „Kurzschlussstromberechnung“ von `konstanten_netz.py`, den Schalter `ik_ergaenzen` in `netz_ring.py` und den Abschnitt „Kurzschlussströme aus den Netzdaten“ in `tab_netz.py`
+Stand: 30.11.2026 | Gilt für `netz_kurzschluss.py`, die Konstanten im Abschnitt „Kurzschlussstromberechnung“ von `konstanten_netz.py`, den Schalter `ik_ergaenzen` in `netz_ring.py` und den Abschnitt „Kurzschlussströme aus den Netzdaten“ in `tab_netz.py`
 
 > **Einordnung:** Das Verfahren folgt der **DIN EN 60909-0 (VDE 0102):2016-12**. Am 25.11.2026
 > ist die Rechnung am Normtext (VDE NormenBibliothek) Abschnitt für Abschnitt geprüft worden,
 > Fundstellen in Abschnitt 8 und 10. Zwei Abweichungen sind seitdem behoben (Motoren bei Ik max,
-> Leitertemperatur bei Ik min). Offen sind ein Normbeispiel aus IEC/TR 60909-4 und die
-> Erwärmungskonstanten aus IEC 60949. Das Tool ersetzt keine normgerechte Kurzschlussstromberechnung
+> Leitertemperatur bei Ik min). Das Normbeispiel aus IEC/TR 60909-4 kommt exakt heraus
+> (Abschnitt 11). Seit 30.11.2026 prüft das Tool zusätzlich, welche Fehlerart den größten Strom
+> liefert, und alle Anzeigen nennen die Fehlerart (Abschnitt 12). Das Tool ersetzt keine normgerechte Kurzschlussstromberechnung
 > eines realen Netzes, die Eingangsdaten bleiben Tool-Vorgaben.
 
 ## 1. Zweck und Grundsatz
@@ -61,7 +62,8 @@ werden kann. Keiner davon ist ein Pflichtfeld, beide Beispielnetze rechnen ohne 
 | Einspeisung | Sk max | Sk min |
 | Netzimpedanz Z_Q | mit c max | mit c min |
 | Leiterwiderstand | 20 °C | 90 °C: R · (1 + 0,004/K · 70 K) = R · 1,28 |
-| Motoren | Hauptwert ohne, Zusatzwert mit | ohne |
+| Motoren | mit (seit 25.11.2026, Abschnitt 10), Vergleichswert „nur Netz“ ohne | ohne |
+| Anzeige (seit 30.11.2026) | „Ik″ max 3-pol.“ | „Ik″ min 2-pol.“ |
 
 ## 3. Annahmen und Entscheidungen (16.11.2026)
 
@@ -108,7 +110,9 @@ werden kann. Keiner davon ist ein Pflichtfeld, beide Beispielnetze rechnen ohne 
 - Lichtbogen- und Fehlerwiderstand (Ik min ist dadurch eher zu groß).
 - Einfluss des Stufenstellers auf die Trafoimpedanz. Die Übersetzung in ungünstigster Lage geht
   weiter als Faktor auf den Strom in `netz_umrechnung.py` ein.
-- Nullsystem und damit alle Erdfehler. Ik min ist der zweipolige Fehler ohne Erdberührung.
+- ~~Nullsystem und damit alle Erdfehler.~~ Seit 25.11.2026 gerechnet (`tool_vorgabe_erdfehler.md`).
+  Ik min ist der zweipolige Fehler ohne Erdberührung. Der zweipolige Fehler mit Erdberührung wird
+  seit 30.11.2026 nur zur Prüfung der Fehlerart gerechnet (Abschnitt 12), nicht für die Staffelung.
 - Stoßkurzschlussstrom ip, Ausschaltstrom Ib, thermischer Strom Ith, Gleichstromglied.
 - Abklingen des Motorbeitrags. Gerechnet ist der Anfangswert.
 - Abweichung der Trafo-Bemessungsspannungen von den Knoten-Nennspannungen.
@@ -263,8 +267,9 @@ Widerstand für den aus R′ abgeleiteten Querschnitt bleibt beim Wert aus DIN E
 (Cu 1/54, Al 1/34). Tabelle A.54.1 nennt für den reinen Werkstoff 1/58 bzw. 1/35,4. Wer es genau
 haben will, trägt den Querschnitt A_mm2 an der Leitung ein.
 
-**Weiter offen:** Quelle für 2/√3 hinter D/Y. Zweipoliger Kurzschluss mit Erdberührung (7.4) ist
-nicht gerechnet. Bei Z0 < Z1 (starr geerdet, Beispiel K5) wäre sein Erdstrom größer als Ik1.
+**Weiter offen:** Quelle für 2/√3 hinter D/Y (Herleitung seit 30.11.2026 in Abschnitt 12).
+~~Zweipoliger Kurzschluss mit Erdberührung (7.4) ist nicht gerechnet.~~ Seit 30.11.2026 zur
+Prüfung der Fehlerart gerechnet (Abschnitt 12).
 
 ## 11. Normbeispiel IEC/TR 60909-4, Abschnitt 5 (25.11.2026)
 
@@ -292,6 +297,74 @@ Dafür sind drei Eingaben dazugekommen, alle optional:
   Konstante, nicht in der Oberfläche.
 
 Ik min rechnet das Beispiel nicht aus, dafür bleibt die Handrechnung in `test_netz_kurzschluss.py`.
+
+## 12. Fehlerart mit dem größten Strom und Bezeichnungen (30.11.2026)
+
+**Anlass:** Frage von Kevin, ob die Rechnung dreipolig oder zweipolig ist und ob immer der
+maßgebende Fall genommen wird.
+
+**Normtext** (DIN EN 60909-0:2016-12, gelesen am 30.11.2026 in der VDE NormenBibliothek):
+
+- 7.1.1 mit Tabelle 2: Der größte Strom dient der Bemessung der Betriebsmittel (ip, Ib, Ith), der
+  kleinste der Auswahl und Einstellung des Netzschutzes. Für das Ansprechen der Relais gelten die
+  kleinsten zwei- und einpoligen Ströme (Spalten k2 und k1). Das Tool macht genau das: Ik″ min
+  2-pol. für die Phasenstufen, Ik1″ min für die Erdstufen.
+- 7.1.1 mit Bild 7: Welche Fehlerart den größten Anfangs-Kurzschlusswechselstrom liefert, hängt
+  von Z(1), Z(2) und Z(0) ab. Im Normalfall (Z(0) > Z(2) = Z(1)) ist es der dreipolige. Bild 7 ist
+  nur zur Information, die Fehlerart soll gerechnet werden.
+- 7.4: Ist Z(0) kleiner als Z(2) = Z(1), ist der Erdstrom IkE2E beim zweipoligen Kurzschluss mit
+  Erdberührung allgemein der größte. Formeln Gl. (48) und (49) für die Leiterströme, Gl. (50) für
+  den Erdstrom.
+- 7.5, Gl. (54): Bei Z(0) < Z(2) = Z(1) ist Ik1 größer als der dreipolige, aber kleiner als IkE2E.
+- 7.3: Gl. (45) allgemein, Gl. (46) Ik2 = √3/2 · Ik bei Z(2) = Z(1).
+
+**Umsetzung:** `netz_kurzschluss.fehlerarten(ergebnis)` rechnet je Knoten Ik3, Ik2, Ik1, Ik2EL2,
+Ik2EL3 und IkE2E (c max, Sk max, mit Motoren). Ik3 und Ik1 kommen unverändert aus dem Ergebnis.
+`fehlerart_meldungen` gibt einen Hinweis, wo nicht der dreipolige Fehler den größten Leiterstrom
+oder nicht der einpolige den größten Erdstrom liefert. Im Netz-Tab steht unter den
+Kurzschlussströmen der Ausklapper „Welcher Strom wofür“ (Übersicht aus `stromuebersicht()` und
+Werte je Knoten).
+
+**Ergebnis in den Beispielnetzen** (Referenznetz, kA):
+
+| Knoten | Sternpunkt | \|Z0/Z1\| | Ik3 | Ik1 | Ik2E (Leiter) | IkE2E (Erde) | größter Leiterstrom | größter Erdstrom |
+|---|---|---|---|---|---|---|---|---|
+| K1 (110 kV) | starr | 0,95 | 15,82 | 16,11 | 15,99 | 16,41 | einpolig (+1,9 %) | 2-pol. mit Erde |
+| K2 bis K4 (10 kV) | isoliert | – | 11,04 / 10,10 / 8,45 | – | – | – | dreipolig | – |
+| K5 (0,4 kV) | starr | 0,84 | 35,30 | 37,29 | 36,99 | 39,50 | einpolig (+5,6 %) | 2-pol. mit Erde (+5,9 % zu Ik1) |
+
+Im Netz mit niederohmiger Sternpunkterdung (`industrie_10kV_noe.json`) ist an K2 bis K4 |Z0/Z1| > 1,
+also dreipolig bzw. einpolig maßgebend.
+
+**Entscheidung (Tool-Vorgabe):** Die Staffelung rechnet weiter mit Ik″ max 3-pol. (Phasen) und
+Ik1″ (Erde). Begründung:
+
+1. Über einen Dy-Trafo kommt ein Fehler auf der Sternseite so an (Z2 = Z1, Nullsystem gesperrt,
+   Mit- und Gegensystem um ±150° bzw. ±30° gedreht):
+
+   | Fehler auf der Sternseite | größter Leiterstrom auf der Dreieckseite (bezogen) |
+   |---|---|
+   | dreipolig | Ik3 |
+   | zweipolig | 2/√3 · Ik2 = Ik3 |
+   | zweipolig mit Erdberührung | Ik3 (aus Gl. 48/49: \|I1 − I2\| = \|E/Z1\|) |
+   | einpolig | Ik1/√3 < Ik3, weil Ik1 ≤ 1,5 · Ik3 |
+
+   Damit ist auch der Faktor **2/√3** hinter D/Y hergeleitet (zweipoliger Fehler auf der einen
+   Seite, ein Leiter auf der anderen Seite führt den dreipoligen Strom). Geprüft für Dyn5, Dyn11
+   und Dyn1 in `test_netz_fehlerarten.py`. Eine Literaturstelle steht weiter aus (Abschnitt 10).
+2. In den Mittelspannungsbereichen des Tools (isoliert, kompensiert, niederohmig) ist Z0 > Z1.
+3. Maßgebend würde der Unterschied nur, wenn eine Phasenstufe einen Fehler in einem starr
+   geerdeten Bereich auf derselben Spannungsebene abgrenzen muss (z. B. mehrere Stufen im
+   Niederspannungsnetz). Das kommt im Umfang bis 18.12.2026 nicht vor (Betreuer 25.11.2026).
+
+**Bezeichnungen:** Alle Tabellen, Eingabefelder, Diagramm-Marken und Formularmeldungen nennen die
+Fehlerart: „Ik″ max 3-pol.“, „Ik″ min 2-pol.“, „Ik1″ max 1-pol.“, „Ik1″ min 1-pol.“. Festgelegt an
+einer Stelle in `konstanten_netz.py`. In längeren Meldungstexten bleibt die Kurzform „Ik max“ und
+„Ik min“.
+
+**Prüfung:** `test_netz_fehlerarten.py` rechnet alle Fehlerarten unabhängig im Leitersystem
+(Z_abc aus den Komponenten, Fehlerbedingungen direkt) nach: gleiche Werte wie Gl. (45), (48) bis
+(50) und (54), auch für 400 zufällige Impedanzpaare mit verschiedenen Winkeln.
 
 ## Quellen
 
@@ -332,7 +405,8 @@ https://www.hes.com.tr/assets/doc/urunler-pdf/en/631.pdf
 
 [10] DIN EN 60909-0 (VDE 0102):2016-12, Kurzschlussströme in Drehstromnetzen, Teil 0: Berechnung
 der Ströme (IEC 60909-0:2016). Gelesen am 25.11.2026 in der VDE NormenBibliothek: Tabelle 1, 5.3.1,
-6.2, 6.3.1, 6.3.3, 6.4, 6.10, 7.1.1 bis 7.1.3, 7.2.1, 7.3 bis 7.5, Abschnitt 12.
+6.2, 6.3.1, 6.3.3, 6.4, 6.10, 7.1.1 bis 7.1.3, 7.2.1, 7.3 bis 7.5, Abschnitt 12. Am 30.11.2026
+erneut: 7.1.1 mit Tabelle 2 und Bild 7, 7.3 Gl. (45)/(46), 7.4 Gl. (48) bis (50), 7.5 Gl. (54).
 
 [11] IEC 60949, Berechnung der thermisch zulässigen Kurzschlussströme unter Berücksichtigung
 nicht-adiabatischer Erwärmungseffekte (von [10] in 7.1.2 als Quelle für θe genannt). Nicht gelesen.

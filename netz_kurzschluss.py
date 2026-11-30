@@ -33,8 +33,8 @@ Pruefpunkte in docs/tool_vorgabe_kurzschluss.md):
     Kupplung     Z = 0                    beide Knoten werden zu einem zusammengefasst
     Motor        Z = UN / (sqrt(3) * I_Anlauf), nur beim groessten Kurzschlussstrom
 
-  Ik max: dreipolig, c_max, Sk_max. Hauptwert OHNE Motoren (netzseitiger Strom, den die
-          vorgelagerten Schutzgeraete fuehren). Der Wert mit Motoren steht daneben.
+  Ik max: dreipolig, c_max, Sk_max. Seit 25.11.2026 MIT den Motoren (siehe unten), der Wert
+          nur aus dem Netz steht daneben (Ik_max_ohne_Motor_kA).
   Ik min: zweipolig = sqrt(3)/2 * Ik3, c_min, Sk_min, ohne Motoren, warmer Leiter.
 
   Gegen DIN EN 60909-0:2016-12 geprueft am 25.11.2026 (Fundstellen in
@@ -58,6 +58,12 @@ Pruefpunkte in docs/tool_vorgabe_kurzschluss.md):
       Leitung                       Z0 = (R0' + jX0') * L, sonst aus RE/RL und XE/XL
       Knoten niederohmig ohne Trafo Querzweig 3 R_E (Sternpunktbildner)
   erdstrom_verteilung(netz, knoten) -> 3I0 durch jedes Element und jeden Erdungspunkt.
+
+  Fehlerart mit dem groessten Strom (30.11.2026, 7.1.1 Bild 7, 7.4 Gl. 48-50):
+    fehlerarten(ergebnis) -> Ik3, Ik2, Ik1 und der zweipolige Fehler mit Erdberuehrung je Knoten,
+    fehlerart_meldungen(...) meldet, wo nicht der dreipolige (Leiter) bzw. einpolige (Erde) Fehler
+    der groesste ist. Die Staffelung aendert sich dadurch nicht.
+  Bezeichnungen fuer die Anzeige: IK_MAX, IK_MIN, IK1_MAX, IK1_MIN, bezeichnung(groesse).
 
 Nicht berechnet: Generatoren, Erdschluss in isolierten oder kompensierten Netzen, Stoss-,
 Ausschalt- und thermischer Strom. Der Stufensteller wirkt nicht auf die Impedanz, er geht wie bisher in
@@ -88,6 +94,15 @@ MAX, MIN = "max", "min"
 SQRT3 = math.sqrt(3.0)
 
 AKTUELL, LAGE, GESCHLOSSEN = "aktuell", "lage", "geschlossen"
+
+# Bezeichnungen der Stroeme mit Fehlerart (30.11.2026), festgelegt in konstanten_netz
+IK_MAX, IK_MAX_NETZ, IK_MIN = KN.IK_MAX, KN.IK_MAX_NETZ, KN.IK_MIN
+IK1_MAX, IK1_MIN = KN.IK1_MAX, KN.IK1_MIN
+
+
+def bezeichnung(groesse: str) -> str:
+    """MAX -> 'Ik″ max 3-pol.', MIN -> 'Ik″ min 2-pol.'."""
+    return IK_MAX if groesse == MAX else IK_MIN
 
 
 # ── Datenklassen ─────────────────────────────────────────────────────────────
@@ -1054,6 +1069,178 @@ def erdstrom_verteilung(ergebnis: KurzschlussErgebnis, fehlerknoten: str,
         return ErdstromVerteilung(fehlerknoten, fall, Ik1, zweige, erdungen)
     except Exception:
         return leer
+
+
+# ── Fehlerart mit dem groessten Strom (Normpruefung, 30.11.2026) ─────────────
+# DIN EN 60909-0:2016-12, 7.1.1 mit Bild 7: Welche Fehlerart den groessten Anfangs-Kurzschluss-
+# wechselstrom liefert, haengt von Z(1), Z(2), Z(0) ab und ist zu berechnen (Bild 7 nur zur
+# Information). 7.4: Ist Z(0) kleiner als Z(2) = Z(1), wird der Erdstrom IkE2E beim zweipoligen
+# Kurzschluss mit Erdberuehrung allgemein der groesste. Formeln 7.4, Gl. (48) bis (50).
+# 7.5: Bei Z(0) < Z(2) = Z(1) ist Ik1 groesser als der dreipolige, aber kleiner als IkE2E.
+# Diese Pruefung aendert keine Staffelung. Sie zeigt, wo ein anderer Fehler als der dreipolige
+# mehr Strom liefert, und meldet das (Tool-Vorgabe, docs/tool_vorgabe_kurzschluss.md, Abschnitt 12).
+DREIPOLIG = "dreipolig"
+ZWEIPOLIG = "zweipolig"
+EINPOLIG = "einpolig"
+ZWEIPOLIG_ERDE = "zweipolig mit Erdberührung"
+_A = cmath.exp(2j * math.pi / 3.0)          # Drehoperator a = e^(j120 Grad)
+_REL = 1e-6                                 # erst darueber gilt ein Strom als groesser (Rundung)
+
+
+@dataclass(frozen=True)
+class Fehlerarten:
+    """Ik″ aller Fehlerarten am Knoten fuer den groessten Strom (c max, Sk max, mit Motoren).
+
+    Leiterstroeme (was ein Phasenwandler sieht): Ik3, Ik2, Ik1, Ik2EL2, Ik2EL3.
+    Erdstroeme (3I0, was eine Erdstufe sieht): Ik1 beim einpoligen Fehler, IkE2E beim
+    zweipoligen mit Erdberuehrung. Ohne Nullsystem (Bereich nicht geerdet) nur Ik3 und Ik2.
+    Annahme Z(2) = Z(1) wie in der ganzen Rechnung (generatorfern, 7.3).
+    """
+    knoten: str
+    UN_kV: float
+    Ik3_kA: float
+    Ik2_kA: float
+    Ik1_kA: float | None = None
+    Ik2EL2_kA: float | None = None
+    Ik2EL3_kA: float | None = None
+    IkE2E_kA: float | None = None
+    Z0_Z1: complex | None = None
+
+    @property
+    def Ik2E_kA(self) -> float | None:
+        """Groesserer der beiden Leiterstroeme beim zweipoligen Kurzschluss mit Erdberuehrung."""
+        if self.Ik2EL2_kA is None or self.Ik2EL3_kA is None:
+            return None
+        return max(self.Ik2EL2_kA, self.Ik2EL3_kA)
+
+    @property
+    def leiter_max(self) -> tuple:
+        """(Fehlerart, Strom in kA) mit dem groessten Leiterstrom. Dreipolig bei Gleichstand."""
+        best = (DREIPOLIG, self.Ik3_kA)
+        for art, wert in ((EINPOLIG, self.Ik1_kA), (ZWEIPOLIG_ERDE, self.Ik2E_kA),
+                          (ZWEIPOLIG, self.Ik2_kA)):
+            if wert is not None and wert > best[1] * (1.0 + _REL):
+                best = (art, wert)
+        return best
+
+    @property
+    def erde_max(self) -> tuple | None:
+        """(Fehlerart, Erdstrom 3I0 in kA) mit dem groessten Erdstrom. None ohne Nullsystem."""
+        if self.Ik1_kA is None:
+            return None
+        if self.IkE2E_kA is not None and self.IkE2E_kA > self.Ik1_kA * (1.0 + _REL):
+            return (ZWEIPOLIG_ERDE, self.IkE2E_kA)
+        return (EINPOLIG, self.Ik1_kA)
+
+
+def fehlerarten(ergebnis: KurzschlussErgebnis) -> dict:
+    """
+    Knoten-ID -> Fehlerarten (nur Knoten mit berechnetem Ik max). Ik3 und Ik1 sind die Werte
+    des Ergebnisses selbst, neu gerechnet werden nur Ik2 und der zweipolige Fehler mit
+    Erdberuehrung aus Zk und Z0 am Knoten. E = c max * UN / sqrt(3). Wirft nie.
+    """
+    aus = {}
+    for kid, r in sorted(ergebnis.knoten.items()):
+        try:
+            if r.Ik_max_kA is None or r.Zk_max_Ohm is None or abs(r.Zk_max_Ohm) == 0:
+                continue
+            E = c_faktor(r.UN_kV, MAX) * r.UN_kV / SQRT3          # kV, mit Ohm -> kA
+            z1 = z2 = r.Zk_max_Ohm
+            ik2 = abs(SQRT3 * E / (z1 + z2))                      # 7.3, Gl. (45)
+            z0 = r.Z0_max_Ohm
+            if r.Ik1_max_kA is None or z0 is None:
+                aus[kid] = Fehlerarten(kid, r.UN_kV, r.Ik_max_kA, ik2)
+                continue
+            n = z1 * z2 + z1 * z0 + z2 * z0
+            if abs(n) == 0:
+                aus[kid] = Fehlerarten(kid, r.UN_kV, r.Ik_max_kA, ik2, r.Ik1_max_kA)
+                continue
+            aus[kid] = Fehlerarten(
+                kid, r.UN_kV, r.Ik_max_kA, ik2, r.Ik1_max_kA,
+                abs(SQRT3 * (z0 - _A * z2) / n * E),              # 7.4, Gl. (48)
+                abs(SQRT3 * (z0 - _A * _A * z2) / n * E),         # 7.4, Gl. (49)
+                abs(3.0 * z2 / n * E),                            # 7.4, Gl. (50)
+                z0 / z1)
+        except Exception:
+            continue
+    return aus
+
+
+_ART_KURZ = {EINPOLIG: "einpolig", ZWEIPOLIG_ERDE: "zweipolig mit Erdberührung",
+             ZWEIPOLIG: "zweipolig", DREIPOLIG: "dreipolig"}
+
+
+def fehlerart_meldungen(fa: dict) -> list:
+    """
+    Je Knoten ein HINWEIS (eine Zeile), wenn nicht der dreipolige Fehler den groessten
+    Leiterstrom bzw. nicht der einpolige den groessten Erdstrom liefert. Die Staffelung bleibt
+    unveraendert (Phasen: Ik max dreipolig, Erde: Ik1). Was das bedeutet, steht einmal in der
+    Anzeige (FEHLERART_ERKLAERUNG), Herleitung in docs/tool_vorgabe_kurzschluss.md, Abschnitt 12.
+    """
+    meld = []
+    for kid, f in sorted(fa.items()):
+        teile = []
+        art, wert = f.leiter_max
+        if art != DREIPOLIG:
+            teile.append(f"größter Leiterstrom {_ART_KURZ[art]} {de(wert, 2)} kA "
+                         f"(+{de((wert / f.Ik3_kA - 1.0) * 100.0, 1)} % zu dreipolig)")
+        e = f.erde_max
+        if e is not None and e[0] != EINPOLIG:
+            teile.append(f"größter Erdstrom {_ART_KURZ[e[0]]} {de(e[1], 2)} kA "
+                         f"(+{de((e[1] / f.Ik1_kA - 1.0) * 100.0, 1)} % zu Ik1)")
+        if teile:
+            z = "" if f.Z0_Z1 is None else f" (|Z0/Z1| = {de(abs(f.Z0_Z1), 2)})"
+            meld.append(Meldung(HINWEIS, f"{kid}: " + ", ".join(teile)
+                                + f". Grund: Z0 kleiner als Z1{z}.", (kid,)))
+    return meld
+
+
+FEHLERART_ERKLAERUNG = (
+    "Nach DIN EN 60909-0, 7.1.1 (Bild 7), 7.4 und 7.5 liefert bei Z0 > Z1 der dreipolige Fehler den "
+    "größten Strom. Ist Z0 kleiner als Z1 (starr geerdet, nahe am Trafo-Sternpunkt), ist der "
+    "einpolige Leiterstrom größer und der Erdstrom beim zweipoligen Kurzschluss mit Erdberührung "
+    "am größten. Die Staffelung rechnet weiter mit Ik″ max 3-pol. (Phasen) und Ik1″ (Erde). "
+    "Das ist unkritisch, solange keine Phasenstufe einen solchen Fehler auf derselben "
+    "Spannungsebene abgrenzen muss: Über einen Dy-Trafo kommt der einpolige Fehler nur mit "
+    "Ik1/√3 an, der zweipolige mit und ohne Erdberührung genau mit dem dreipoligen Strom.")
+
+
+def stromuebersicht() -> list:
+    """
+    Welche Stroeme das Tool rechnet und wofuer (Anzeige 'Welcher Strom wofuer'). Nur Text,
+    damit Tab und Doku dieselbe Liste zeigen. Normstellen: DIN EN 60909-0:2016-12.
+    """
+    return [
+        {"Größe": IK_MAX, "Fehlerart": DREIPOLIG,
+         "Rechnung": "c max, Sk″ max, K_T, Leiter 20 °C, mit Motoren",
+         "Wofür im Tool": "Stromabgrenzung der I>>-Stufen, Ende der Kennlinien, AMZ-Abstand",
+         "Norm": "7.1.2, 7.1.3, 7.2"},
+        {"Größe": IK_MAX_NETZ, "Fehlerart": DREIPOLIG,
+         "Rechnung": "wie Ik″ max, ohne Motoren",
+         "Wofür im Tool": "nur Vergleich (Strom aus dem Netz, Gegenrechnung)",
+         "Norm": "–"},
+        {"Größe": IK_MIN, "Fehlerart": ZWEIPOLIG + " (√3/2 × dreipolig)",
+         "Rechnung": "c min, Sk″ min, ohne K_T, warmer Leiter (θe), ohne Motoren",
+         "Wofür im Tool": "Empfindlichkeit der Phasenstufen (Reserve)",
+         "Norm": "7.1.2, 7.3 Gl. (46), Tabelle 2"},
+        {"Größe": IK1_MAX, "Fehlerart": EINPOLIG,
+         "Rechnung": "c max, Sk″ max, K_T, Nullsystem",
+         "Wofür im Tool": "Staffelung der Erdstufen",
+         "Norm": "7.5 Gl. (54)"},
+        {"Größe": IK1_MIN, "Fehlerart": EINPOLIG,
+         "Rechnung": "c min, Sk″ min, warmer Leiter, Nullsystem",
+         "Wofür im Tool": "Empfindlichkeit der Erdstufen",
+         "Norm": "7.5 Gl. (54), Tabelle 2"},
+        {"Größe": "Ik2E″, IkE2E″", "Fehlerart": ZWEIPOLIG_ERDE,
+         "Rechnung": "c max, aus Z1 und Z0 am Knoten",
+         "Wofür im Tool": "nur Prüfung, welche Fehlerart den größten Strom liefert",
+         "Norm": "7.1.1 mit Bild 7, 7.4 Gl. (48) bis (50)"},
+        {"Größe": "ip, Ib, Ith", "Fehlerart": "–",
+         "Rechnung": "nicht berechnet",
+         "Wofür im Tool": "keine. Sie dienen der Bemessung der Betriebsmittel, nicht der "
+                          "Schutzeinstellung",
+         "Norm": "Tabelle 2"},
+    ]
 
 
 # ── Schaltzustaende ──────────────────────────────────────────────────────────

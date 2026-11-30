@@ -19,6 +19,7 @@ Oeffnen und nach jedem erfolgreichen Anlegen aus.
 
 from __future__ import annotations
 
+import konstanten_netz as KN
 from netz_modell import ELEMENTTYPEN, STERNPUNKTE, ModellFehler, Netz
 
 # Auswahlwert "kein Knoten" in den Selectboxen (Einspeisung/Generator ohne von, Motor ohne nach)
@@ -154,7 +155,8 @@ def knoten_aendern(netz: Netz, kid: str, name, UN_kV, sternpunkt,
                         I_E_begr_A=I_E)
     neu = _knoten_dict(netz, kid)
     namen = {"name": "Bezeichnung", "UN_kV": "UN", "sternpunkt": "Sternpunkt",
-             "Ik_max_kA": "Ik″ max", "Ik_min_kA": "Ik min", "I_E_begr_A": "Erdfehlerstrom-Begrenzung"}
+             "Ik_max_kA": KN.IK_MAX, "Ik_min_kA": KN.IK_MIN,
+             "I_E_begr_A": "Erdfehlerstrom-Begrenzung"}
     diff = [f"{namen[f]} {_g(alt[f])} → {_g(neu[f])}" for f in namen
             if alt[f] != neu[f] and f != "name"]
     if alt["name"] != neu["name"]:

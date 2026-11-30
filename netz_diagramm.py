@@ -57,7 +57,7 @@ class Kurve:
 @dataclass(frozen=True)
 class Marke:
     knoten: str
-    art: str                 # "Ik max" oder "Ik min"
+    art: str                 # KN.IK_MAX oder KN.IK_MIN ("Ik″ max 3-pol." / "Ik″ min 2-pol.")
     I_bez_A: float
 
     @property
@@ -152,7 +152,7 @@ def _erzeuge(netz, pruefung, adapter) -> list:
             if k is None or o.messort in gesehen:
                 continue
             gesehen.add(o.messort)
-            for art, wert in (("Ik max", k.Ik_max_kA), ("Ik min", k.Ik_min_kA)):
+            for art, wert in ((KN.IK_MAX, k.Ik_max_kA), (KN.IK_MIN, k.Ik_min_kA)):
                 if wert is None:
                     continue
                 I = S.auf_bezug(wert * 1000.0, k.UN_kV, U)

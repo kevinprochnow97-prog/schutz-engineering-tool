@@ -1,6 +1,6 @@
 # Plan und Stand: Netzweite Selektivitätsplanung
 
-Stand: 25.11.2026 | Zeitraum 05.11. bis 18.12.2026 | Branch `netz-selektivitaet`
+Stand: 30.11.2026 | Zeitraum 05.11. bis 18.12.2026 | Branch `netz-selektivitaet`
 
 ## Worum geht es?
 
@@ -31,14 +31,18 @@ Tool neue Werte vor und gibt am Ende eine Einstellliste aus.
 | 15 | Programmpaket (.exe) | Neue Module in der `.spec` eintragen, Build testen | ⏳ offen (Kevin) |
 | 16 | Doku für die Ausarbeitung | Aus den Tool-Vorgaben in `docs/` einen Text für die Arbeit machen | ⏳ offen |
 | 17 | Erdfehler (Strahlennetz) | Ik1 aus dem Nullsystem, Erdstufen der Tabs staffeln, Empfindlichkeit, Vorschlag, Einstellliste | ✅ fertig (25.11.2026), mit pandapower gegengerechnet |
+| 18 | Fehlerarten im Kurzschluss (Paket C) | Alle Anzeigen nennen die Fehlerart (Ik″ max 3-pol., Ik″ min 2-pol., Ik1″ 1-pol.). Prüfung nach DIN EN 60909-0, welche Fehlerart den größten Strom liefert, Übersicht „Welcher Strom wofür“ | ✅ fertig (30.11.2026), unabhängig im Leitersystem gegengerechnet |
+| 19 | Hauptschutz und Rollen (Paket A) | Hauptschutz je Betriebsmittel, Rolle jeder Stufe, Inventur aller Funktionen der Tabs, 50-2-Fenster des Motors mit Netzdaten | ✅ fertig (30.11.2026) |
+| 20 | Übersichtliche Ausgabetabelle je Gerät (Paket B) | Wie jedes Gerät im Netz eingestellt werden muss: Tab-Wert, Netz-Wert, Rolle, Grund | ⏳ als Nächstes |
 | – | Drag & Drop, Richtungsstufen, mehrere Einspeisungen, Erdfehler im Ring | Bewusst nicht in diesem Zeitraum. Betreuer 25.11.2026: Netzausgestaltung nicht komplexer | ➖ später |
 
 ## Wie weit sind wir?
 
 Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 
-- 14 von 17 Bausteinen sind fertig, das sind alle fachlichen Bausteine (seit 25.11.2026 mit Erdfehler).
-- Es gibt 232 automatische Tests, alle grün.
+- 16 von 20 Bausteinen sind fertig, das sind alle fachlichen Bausteine (seit 25.11.2026 mit Erdfehler,
+  seit 30.11.2026 mit Fehlerarten und Hauptschutz).
+- Es gibt 248 automatische Tests, alle grün.
 - Zeitlich sind wir nach knapp 3 von 6 Wochen weit vorne, auch mit dem Erdfehler. Die restlichen
   gut 3 Wochen reichen für Feinschliff, Programmpaket, Betreuer-Antworten und die Doku.
 
@@ -46,7 +50,7 @@ Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 
 **Beim Tool**
 - Die `.spec` für das Programmpaket ergänzen (Module `netz_formular`, `netz_parameter`,
-  `netz_einstellliste`, `netz_kurzschluss`, `netz_diagramm`, neu `netz_erdfehler`) und den Build
+  `netz_einstellliste`, `netz_kurzschluss`, `netz_diagramm`, `netz_erdfehler`, neu `netz_schutzrollen`) und den Build
   einmal testen. Das neue Beispielnetz `beispielnetze/industrie_10kV_noe.json` mitnehmen.
 - Einen ruhigen Durchlauf im Browser mit einem selbst gebauten Netz machen und notieren, was
   unklar oder umständlich ist.
@@ -96,3 +100,13 @@ Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 | NS-Toleranz | Bleibt fest bei 10 % (c 1,10 / 0,90), keine Auswahl in der Oberfläche |
 
 Die Herleitungen stehen in den `tool_vorgabe_*.md`-Dateien im selben Ordner.
+
+## Entscheidungen vom 30.11.2026
+
+| Thema | Entscheidung |
+|---|---|
+| Fehlerart Ik max / Ik min | Staffelung bleibt bei Ik″ max 3-pol. (Phasen), Ik″ min 2-pol. (Empfindlichkeit) und Ik1″ (Erde), so wie DIN EN 60909-0, Tabelle 2. Wo Z0 < Z1 ist (K1, K5), meldet das Tool den größeren ein- bzw. zweipoligen Strom mit Erdberührung als Hinweis (Herleitung `tool_vorgabe_kurzschluss.md`, Abschnitt 12) |
+| Bezeichnungen | Alle Tabellen und Eingabefelder nennen die Fehlerart, festgelegt an einer Stelle in `konstanten_netz.py` |
+| Faktor 2/√3 | Über symmetrische Komponenten hergeleitet und getestet. Literaturstelle weiter offen |
+| Hauptschutz | Rollen aus den Rechenkernen: Trafo ab 5 MVA 87T, darunter Buchholz + UMZ, Leitung nach Gerät (21 oder 87L), Motor 50-2 + 49 (`tool_vorgabe_schutzrollen.md`) |
+| Richtung der Staffelung | Von unten nach oben (vom Verbraucher zur Einspeisung), so arbeitet das Tool schon |

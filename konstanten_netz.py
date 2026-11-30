@@ -203,6 +203,15 @@ f_2pol = 3.0 ** 0.5 / 2.0
 # Oberflaeche darauf hin (Tool-Vorgabe, halbe Sicherheit von k_S_Strom = 1,2)
 Ik_Abweichung_Hinweis = 0.10
 
+# Bezeichnungen der Kurzschlussstroeme mit Fehlerart (30.11.2026). Eine Stelle fuer Tabellen,
+# Eingabefelder, Diagramm-Marken und Formularmeldungen (netz_kurzschluss gibt sie weiter).
+# In laengeren Meldungstexten bleibt die Kurzform "Ik max" (= IK_MAX) und "Ik min" (= IK_MIN).
+IK_MAX = "Ik″ max 3-pol."
+IK_MAX_NETZ = "Ik″ max 3-pol. nur Netz"
+IK_MIN = "Ik″ min 2-pol."
+IK1_MAX = "Ik1″ max 1-pol."
+IK1_MIN = "Ik1″ min 1-pol."
+
 # ── Erdfehler: Nullsystem und einpoliger Kurzschluss (netz_kurzschluss.py) ───
 # Einpoliger Fehler (Erdkurzschluss) nach dem Verfahren der symmetrischen Komponenten:
 #   Ik1 = 3 * c * UN / sqrt(3) / |Z1 + Z2 + Z0|, mit Z2 = Z1 (generatorfern).
