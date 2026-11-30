@@ -1,2 +1,4 @@
 streamlit
 pandas
+# optional, nur fuer die Gegenpruefung im Netz-Tab (netz_gegenpruefung.py):
+# pandapower

@@ -825,6 +825,36 @@ def test_uebersicht_je_geraet():
     print("Übersicht je Gerät OK: Ist, Vorschlag offen, nach Übernahme mit Tab-Wert und Grund.")
 
 
+# ── 14b. Gegenpruefung mit pandapower (Paket F, 30.11.2026) ─────────────────
+def test_gegenpruefung():
+    import pytest
+    import netz_gegenpruefung
+    if not netz_gegenpruefung.verfuegbar():
+        pytest.skip("pandapower nicht installiert")
+    at = _beispiel()
+    n_tab = len(at.dataframe)
+    at.toggle(key="netz_gp_an").set_value(True).run(timeout=120)
+    _keine_ausnahme(at)
+    assert at.radio(key="netz_gp_quelle").options == ["Einstellwerte im Netz (Ist)"]
+    faelle = at.dataframe[n_tab].value
+    assert len(faelle) == 12 and "🔴" in set(faelle["Ampel"])
+    assert "Gegenprüfung: Prüfen!" in _texte(at.markdown)
+    # mit dem Staffelvorschlag: alles gruen, das Modell bleibt unveraendert
+    vorher = at.session_state["netz_modell"].to_dict()
+    at.toggle(key="netz_vorschlag_an").set_value(True).run(timeout=120)
+    at.radio(key="netz_gp_quelle").set_value("mit Staffelvorschlag").run(timeout=120)
+    _keine_ausnahme(at)
+    assert "Gegenprüfung: OK" in _texte(at.markdown)
+    assert at.session_state["netz_modell"].to_dict() == vorher
+    # Ring: eine Zeile je Trennstellenlage, Auswahl der Lage
+    at = _start()
+    _klick(at, "netz_btn_beispiel_ring")
+    at.toggle(key="netz_gp_an").set_value(True).run(timeout=180)
+    _keine_ausnahme(at)
+    assert at.selectbox(key="netz_gp_lage").options[0] == "K34 offen"
+    print("Gegenprüfung OK: Ist rot, mit Vorschlag grün, Ring je Lage.")
+
+
 # ── 15. Erdfehler (Entscheidung 25.11.2026) ──────────────────────────────────
 def _erdbeispiel() -> AppTest:
     at = _start()

@@ -50,6 +50,7 @@ import netz_diagramm
 import netz_einstellliste
 import netz_erdfehler
 import netz_formular
+import netz_gegenpruefung
 import netz_herkunft
 import netz_kurzschluss
 import netz_parameter
@@ -829,6 +830,7 @@ def _staffelung(netz: Netz, adapter, ziel: Netz | None = None, ik_an: bool = Fal
         rv = _ring(ziel, float(dt_soll), adapter.topologie.trennstelle, ik_an)
     vor = _vorschlag(netz, adapter, float(dt_soll), ziel)
     _anlauf(netz, adapter)
+    _gegenpruefung(netz, ziel, adapter, float(dt_soll), vor, rv, ik_an)
     ev = _erdfehler(netz, adapter, ziel, float(dt_soll))
     _einstellliste(netz, adapter, float(dt_soll), vor, rv, ev)
 
@@ -1062,6 +1064,107 @@ def _vorschlag(netz: Netz, adapter, dt_soll: float, ziel: Netz | None = None):
                    "mindestens γ × kleinster Ansprechwert oben. Anlauf: I>-Stufen im Pfad eines "
                    "Motors über k × Anlaufstrom.")
     return vor
+
+
+# ── 7a. Unabhaengige Gegenpruefung mit pandapower (Paket F, 30.11.2026) ───────
+GP_IST = "Einstellwerte im Netz (Ist)"
+GP_STAFFEL = "mit Staffelvorschlag"
+GP_RING = "mit Ringvorschlag"
+
+
+def _gegenpruefung(netz: Netz, ziel: Netz, adapter, dt_soll: float, vor, rv, ik_an: bool) -> None:
+    """
+    Selektivitaet unabhaengig nachrechnen (netz_gegenpruefung): Kurzschlussstroeme je Zweig aus
+    pandapower, Ausloesefolge je Fehlerort. Optional: ohne pandapower nur ein Hinweis.
+    netz: Rechennetz (Stufen wie angezeigt), ziel: Modell (im Ring Grundlage der Lagen).
+    """
+    grphead("Unabhängige Gegenprüfung (pandapower)")
+    if not netz_gegenpruefung.verfuegbar():
+        st.caption("Optional: Mit installiertem pandapower (python -m pip install pandapower) "
+                   "rechnet das Tool die Selektivität unabhängig nach (Fehler an jedem Knoten, "
+                   "Strom durch jeden Wandler, Auslösefolge).")
+        return
+    if not st.toggle("Selektivität mit pandapower gegenprüfen", key="netz_gp_an",
+                     help="Für jeden Fehlerort (jeder Knoten und die Klemmen jedes Motors) rechnet "
+                          "pandapower den Strom durch jeden Wandler. Jede Stufe bekommt ihre "
+                          "Auslösezeit, bewertet wird die Reihenfolge. Fälle: 3-polig max mit "
+                          "abklingendem Motorbeitrag, 2-polig min. Herleitung: "
+                          "docs/tool_vorgabe_gegenpruefung.md."):
+        return
+    quellen = [GP_IST]
+    if vor is not None and vor.geaendert:
+        quellen.append(GP_STAFFEL)
+    if rv is not None and rv.geaendert:
+        quellen.append(GP_RING)
+    if st.session_state.get("netz_gp_quelle") not in quellen:
+        st.session_state["netz_gp_quelle"] = quellen[0]
+    wahl = st.radio("Geprüfte Werte", quellen, horizontal=True, key="netz_gp_quelle")
+    ring = adapter.topologie is not None and adapter.topologie.netzform_erkannt == "ring"
+    basis = Netz.from_dict((ziel if ring else netz).to_dict())
+    if wahl == GP_STAFFEL:
+        netz_herkunft.uebernehmen(basis, vor.parameter_je_element())
+    elif wahl == GP_RING:
+        netz_herkunft.uebernehmen(basis, rv.parameter_je_element())
+    with st.spinner("pandapower rechnet ..."):
+        if ring:
+            lagen = netz_gegenpruefung.pruefe_lagen(basis, dt_soll, ik_ergaenzen=ik_an,
+                                                    ik_ersetzen=_ring_ik_ersetzen())
+        else:
+            lagen = [("Aktueller Schaltzustand", netz_gegenpruefung.pruefe(basis, None, dt_soll))]
+    if ring and len(lagen) > 1:
+        st.dataframe(pd.DataFrame([{
+            "Trennstellenlage": name, "Ampel": AMPEL_EMOJI.get(g.status, "–"),
+            "Fehlerfälle": len(g.faelle),
+            "rot": sum(f.status == netz_gegenpruefung.ROT for f in g.faelle),
+            "gelb": sum(f.status == netz_gegenpruefung.GELB for f in g.faelle),
+        } for name, g in lagen]), width="stretch", hide_index=True)
+        namen = [n for n, _ in lagen]
+        if st.session_state.get("netz_gp_lage") not in namen:
+            st.session_state["netz_gp_lage"] = namen[0]
+        lage = st.selectbox("Lage für die Einzelheiten", namen, key="netz_gp_lage")
+        g = dict(lagen)[lage]
+    else:
+        g = lagen[0][1]
+    _meldungen(g.meldungen)
+    if not g.faelle:
+        return
+    anz = {k: sum(1 for f in g.faelle if f.status == k)
+           for k in (netz_gegenpruefung.OK, netz_gegenpruefung.GELB, netz_gegenpruefung.ROT)}
+    st.markdown(f"{AMPEL_EMOJI[g.status]} **Gegenprüfung: {g.status}** &nbsp; "
+                + " ".join(pill(k, n) for k, n in anz.items() if n), unsafe_allow_html=True)
+
+    def ausl(a):
+        return "–" if a is None else (f"{a.ort} {a.stufe} · {de(a.t_s, 2)} s · "
+                                      f"{de(a.I_kA * 1000, 0)} A")
+
+    st.dataframe(pd.DataFrame([{
+        "Ampel": AMPEL_EMOJI[f.status], "Fehlerort": f.ort, "Fehler": f.art,
+        "Ik am Fehlerort [kA]": _ka(f.Ik_kA), "löst zuerst aus": ausl(f.erster),
+        "danach": ausl(f.zweiter), "Abstand [s]": "–" if f.abstand_s is None else de(f.abstand_s, 2),
+        "Bewertung": f.text,
+    } for f in g.faelle]), width="stretch", hide_index=True)
+    st.caption("Strom durch jeden Wandler aus pandapower (IEC 60909), Zeiten aus den Einstellwerten "
+               "(UMZ fest, AMZ nach IEC 60255-151). Erwartet wird, dass der Schutzort zuerst "
+               "auslöst, der dem Fehler im Versorgungspfad am nächsten ist, und der nächste mit "
+               f"mindestens {de(KN.dt_Staffel_min, 2)} s (Soll {de(dt_soll, 2)} s) folgt. Sieht ein "
+               "Schutzort außerhalb des Pfades Strom (z. B. Rückspeisung eines Motors), zählt "
+               "er mit. 3-polig max: Motorbeitrag zur Verzögerung der Stufe abgeklungen "
+               "(DIN EN 60909-0, 9.1.2 und 13). 2-polig min: ohne Motoren, Leiterstrom über "
+               "Dy-Trafos nach der Schaltgruppe.")
+    with st.expander("Details: Ströme und Auslösezeiten, Ik-Vergleich mit der Toolrechnung"):
+        st.dataframe(pd.DataFrame([{
+            "Fehlerort": f.ort, "Fehler": f.art, "Nr.": i + 1, "Schutzort": a.ort, "Stufe": a.stufe,
+            "I [A]": de(a.I_kA * 1000, 0), "t [s]": de(a.t_s, 2),
+            "im Pfad": "ja" if a.ort in f.kette else "nein",
+        } for f in g.faelle for i, a in enumerate(f.ausloesungen)]), width="stretch",
+            hide_index=True)
+        if g.vergleich_ik:
+            st.dataframe(pd.DataFrame([{
+                "Knoten": k, "Fall": fall, "Tool [kA]": _ka(t, 3), "pandapower [kA]": _ka(pp, 3),
+                "Abweichung": "–" if not t else f"{de((pp / t - 1) * 100, 3)} %",
+            } for k, fall, t, pp in g.vergleich_ik]), width="stretch", hide_index=True)
+            st.caption("Ik am Knoten: Toolrechnung (netz_kurzschluss) gegen pandapower mit denselben "
+                       "Netzdaten. Eine Abweichung zeigt einen Unterschied im Modell.")
 
 
 # ── 7b. Erdfehler (einpoliger Erdkurzschluss) ────────────────────────────────
