@@ -426,3 +426,237 @@ def als_csv(liste: Einstellliste, stand: str = "") -> str:
         for z in zeilen:
             w.writerow(list(z.values()))
     return "﻿" + puffer.getvalue()
+
+
+# ── Uebersicht je Geraet (Paket B, 30.11.2026) ───────────────────────────────
+# "So wird jedes Geraet eingestellt": je Geraet ein Block mit Hauptschutz und den gestaffelten
+# Stufen. Je Stufe der Wert, der im Netz gilt (mit Vorschlag: der neue Wert), und der Vergleich
+# mit der Vorgabe des Betriebsmittel-Tabs. Die Tab-Vorgabe ist der Stufenwert, der mit den
+# gemerkten Tab-Werten herauskommt (netz_herkunft.tab_netz), gerechnet mit denselben Knotendaten.
+# Grund einer Abweichung: aus dem gewaehlten Vorschlag oder, wenn schon uebernommen, aus den
+# Merkfeldern "_grund:" des Elements. Herleitung: docs/tool_vorgabe_einstellliste.md, Abschnitt 6.
+WIE_TAB = "wie Tab"
+STATUS_VORSCHLAG = "Vorschlag"          # Wert kommt aus dem gewaehlten, noch nicht uebernommenen Vorschlag
+
+
+@dataclass(frozen=True)
+class UebersichtZeile:
+    stufe: str
+    art: str                    # "Phase" oder "Erde"
+    rolle: str
+    ansprechwert: str           # "1211 A · 13,74 × IN · 6,06 A sek"
+    zeit: str                   # "0,10 s" oder "T = 0,50 (Invers ...)"
+    tab_netz: str               # "wie Tab", "0,50 s → 1,00 s", "600 A → 1701 A"
+    abweichung: bool
+    grund: str = ""
+    status: str = ""            # "" oder STATUS_VORSCHLAG
+    adresse: str = ""
+    hinweis: str = ""
+    werte: int = 0              # Anzahl abweichender Werte (Ansprechwert und/oder Zeit: 0, 1 oder 2)
+
+
+@dataclass(frozen=True)
+class GeraetBlock:
+    element: str
+    bezeichnung: str
+    typ: str
+    geraet: str
+    hauptschutz: str
+    zeilen: tuple = ()
+
+    @property
+    def abweichungen(self) -> int:
+        """Abweichende Werte (eine Stufe mit neuem Strom und neuer Zeit zaehlt zweimal)."""
+        return sum(z.werte for z in self.zeilen)
+
+
+def _strom_text(I, faktor, sek) -> str:
+    teile = [f"{de(I, 0)} A"]
+    if faktor is not None:
+        teile.append(f"{de(faktor, 2)} × IN")
+    if sek is not None:
+        teile.append(f"{de(sek, 2)} A sek")
+    return " · ".join(teile)
+
+
+def _anders(a, b, rel=1e-6, abs_=1e-6) -> bool:
+    if a is None or b is None:
+        return False
+    return abs(a - b) > max(abs_, rel * max(abs(a), abs(b)))
+
+
+def _grund_aus_merkfeldern(e, stufe: str, strom_anders: bool, zeit_anders: bool) -> str:
+    """Grund einer schon uebernommenen Abweichung aus den Merkfeldern des Elements."""
+    import netz_herkunft
+    k_strom, k_zeit = netz_herkunft.schluessel_der_stufe(e.typ, stufe)
+    teile = []
+    if strom_anders and k_strom and netz_herkunft.grund(e.p, k_strom):
+        teile.append(f"Ansprechwert: {netz_herkunft.grund(e.p, k_strom)}")
+    if zeit_anders and k_zeit and netz_herkunft.grund(e.p, k_zeit):
+        teile.append(f"Zeit: {netz_herkunft.grund(e.p, k_zeit)}")
+    if teile:
+        return ". ".join(teile)
+    # Abweichung aus anderen Daten (z. B. Wandler oder Sn im Parameter-Editor geaendert)
+    andere = sorted(k[len(netz_herkunft.GRUND):] for k in e.p
+                    if k.startswith(netz_herkunft.GRUND)
+                    and k[len(netz_herkunft.GRUND):] not in (k_strom, k_zeit))
+    if andere:
+        return f"Daten im Netz geändert ({', '.join(andere)})"
+    return "im Netz geändert"
+
+
+def uebersicht(netz, liste: Einstellliste, adapter=None, rollen=None) -> list:
+    """
+    GeraetBlock je Element in der Reihenfolge der Einstellliste (von der Quelle zur Last).
+    liste: Ergebnis von erstelle (mit oder ohne Vorschlag). Wirft nie, im Fehlerfall [].
+    """
+    try:
+        return _uebersicht(netz, liste, adapter, rollen)
+    except Exception:
+        return []
+
+
+def _uebersicht(netz, liste, adapter, rollen) -> list:
+    import netz_herkunft
+    import netz_schutzrollen
+    ad = adapter if adapter is not None else netz_adapter.erzeuge_schutzstufen(netz)
+    rollen = rollen if rollen is not None else netz_schutzrollen.ermittle(netz, ad)
+    ad_tab = netz_adapter.erzeuge_schutzstufen(netz_herkunft.tab_netz(netz))
+    tab = {(s.element, s.stufe): s for s in list(ad_tab.stufen) + list(ad_tab.erdstufen)}
+    haupt = {h.element: h for h in rollen.hauptschutz}
+    gruppen, reihenfolge = {}, []
+    for z in liste.zeilen:
+        if z.element not in gruppen:
+            gruppen[z.element] = []
+            reihenfolge.append(z.element)
+        gruppen[z.element].append(z)
+    bloecke = []
+    for eid in reihenfolge:
+        e = netz.elemente[eid]
+        zeilen = []
+        for z in sorted(gruppen[eid], key=lambda z: z.art != "Phase"):
+            I = z.I_neu_prim_A if z.I_neu_prim_A is not None else z.I_prim_A
+            faktor = z.faktor_neu_IN if z.I_neu_prim_A is not None else z.faktor_IN
+            sek = z.I_neu_sek_A if z.I_neu_prim_A is not None else z.I_sek_A
+            t = z.t_neu_s if z.t_neu_s is not None else z.t_s
+            if z.T_mult is not None and z.kennlinie != UMZ_TEXT:
+                zeit = f"T = {de(z.T_mult, 2)} · {z.kennlinie}"
+            else:
+                zeit = "–" if t is None else f"{de(t, 2)} s"
+            s_tab = tab.get((eid, z.stufe))
+            strom_anders = s_tab is not None and _anders(I, s_tab.I_prim_A)
+            zeit_anders = s_tab is not None and _anders(t, s_tab.t_s)
+            if e.typ == "einspeisung":
+                vergleich, strom_anders, zeit_anders = "Vorgabe Netzbetreiber", False, False
+            elif s_tab is None:
+                vergleich = "–"
+            elif not (strom_anders or zeit_anders):
+                vergleich = WIE_TAB
+            else:
+                teile = []
+                if strom_anders:
+                    teile.append(f"{de(s_tab.I_prim_A, 0)} A → {de(I, 0)} A")
+                if zeit_anders:
+                    teile.append(f"{de(s_tab.t_s, 2)} s → {de(t, 2)} s")
+                vergleich = ", ".join(teile)
+            abweichung = strom_anders or zeit_anders
+            if z.geaendert:
+                grund, status = z.begruendung, STATUS_VORSCHLAG
+            elif abweichung:
+                grund, status = _grund_aus_merkfeldern(e, z.stufe, strom_anders, zeit_anders), ""
+            else:
+                grund, status = "", ""
+            adresse = " / ".join(a for a in (z.adresse_strom, z.adresse_zeit) if a)
+            zeilen.append(UebersichtZeile(
+                z.stufe, z.art, netz_schutzrollen.rolle_der_stufe(rollen, eid, z.stufe),
+                _strom_text(I, faktor, sek), zeit, vergleich, abweichung, grund, status,
+                adresse, z.hinweis, int(strom_anders) + int(zeit_anders)))
+        h = haupt.get(eid)
+        bloecke.append(GeraetBlock(eid, e.name, e.typ, h.geraet if h else "",
+                                   h.hauptschutz if h else "–", tuple(zeilen)))
+    return bloecke
+
+
+UMZ_TEXT = netz_adapter.UMZ
+
+
+def zusammenfassung(bloecke: list) -> str:
+    """Ein Satz fuer den Kopf der Uebersicht."""
+    if not bloecke:
+        return ""
+    n_ab = [b for b in bloecke if b.abweichungen]
+    werte = sum(b.abweichungen for b in bloecke)
+    offen = sum(z.werte for b in bloecke for z in b.zeilen if z.status == STATUS_VORSCHLAG)
+    if not n_ab:
+        satz = f"Alle {len(bloecke)} Geräte sind so eingestellt, wie ihr Tab es vorgibt."
+    else:
+        satz = (f"{len(n_ab)} von {len(bloecke)} Geräten weichen für die Selektivität von der "
+                f"Tab-Vorgabe ab ({werte} {'Wert' if werte == 1 else 'Werte'}).")
+    if offen:
+        satz += (f" {offen} {'Wert stammt' if offen == 1 else 'Werte stammen'} aus dem gewählten "
+                 f"Vorschlag und {'ist' if offen == 1 else 'sind'} noch nicht übernommen.")
+    return satz + " Alle übrigen Funktionen der Geräte bleiben wie im Tab."
+
+
+_SPALTEN = ("Stufe", "Rolle", "Ansprechwert", "Zeit", "Tab → Netz", "Grund", "Adresse")
+
+
+def als_html(bloecke: list) -> str:
+    """HTML-Tabelle mit einer Kopfzeile je Geraet (fuer st.markdown). Nur Text, kein Streamlit."""
+    from html import escape as x
+    css = ("<style>"
+           ".ue-tab{width:100%;border-collapse:collapse;font-size:0.86rem;margin:0.3rem 0 0.6rem}"
+           ".ue-tab th{text-align:left;padding:4px 8px;border-bottom:2px solid #9aa5b1;"
+           "font-weight:600;white-space:nowrap}"
+           ".ue-tab td{padding:4px 8px;border-bottom:1px solid #e3e7eb;vertical-align:top}"
+           ".ue-tab tr.ue-kopf td{background:#1f3b5c;color:#fff;font-weight:600;padding:6px 8px}"
+           ".ue-tab tr.ue-kopf span{font-weight:400;opacity:.85}"
+           ".ue-tab tr.ue-ab td{background:#fff6d6}"
+           ".ue-tab .ue-klein{display:block;font-size:0.78rem;opacity:.75}"
+           ".ue-tab tr:not(.ue-kopf) td:nth-child(1),.ue-tab tr:not(.ue-kopf) td:nth-child(3),"
+           ".ue-tab tr:not(.ue-kopf) td:nth-child(4){white-space:nowrap}"
+           "</style>")
+    zeilen = ["<table class='ue-tab'><thead><tr>"
+              + "".join(f"<th>{x(s)}</th>" for s in _SPALTEN) + "</tr></thead><tbody>"]
+    for b in bloecke:
+        ab = (f" · ✏️ {b.abweichungen} {'Wert weicht' if b.abweichungen == 1 else 'Werte weichen'}"
+              f" vom Tab ab") if b.abweichungen else " · wie Tab"
+        geraet = f" · {x(b.geraet)}" if b.geraet else ""
+        zeilen.append(f"<tr class='ue-kopf'><td colspan='{len(_SPALTEN)}'>{x(b.element)} "
+                      f"<span>{x(b.bezeichnung)}{geraet} · Hauptschutz: {x(b.hauptschutz)}"
+                      f"{x(ab)}</span></td></tr>")
+        for z in b.zeilen:
+            klasse = " class='ue-ab'" if z.abweichung else ""
+            stufe = x(z.stufe) + (" <span class='ue-klein'>Erde</span>" if z.art == "Erde" else "")
+            grund = x(z.grund) + (" <span class='ue-klein'>Vorschlag, noch nicht übernommen</span>"
+                                  if z.status == STATUS_VORSCHLAG else "")
+            adresse = x(z.adresse) + (f" <span class='ue-klein'>{x(z.hinweis)}</span>"
+                                      if z.hinweis else "")
+            vergleich = ("✏️ " if z.abweichung else "") + x(z.tab_netz)
+            zeilen.append(f"<tr{klasse}><td>{stufe}</td><td>{x(z.rolle)}</td>"
+                          f"<td>{x(z.ansprechwert)}</td><td>{x(z.zeit)}</td><td>{vergleich}</td>"
+                          f"<td>{grund}</td><td>{adresse}</td></tr>")
+    zeilen.append("</tbody></table>")
+    return css + "".join(zeilen)
+
+
+def uebersicht_csv(bloecke: list, netzname: str = "", stand: str = "", quelle: str = "") -> str:
+    """CSV der Uebersicht (Semikolon, Dezimalkomma, BOM), eine Zeile je Stufe mit Geraetedaten."""
+    puffer = io.StringIO()
+    w = csv.writer(puffer, delimiter=";", lineterminator="\r\n")
+    w.writerow(["Einstellung je Gerät", netzname])
+    if stand:
+        w.writerow(["Stand", stand])
+    w.writerow(["Vorschlag", quelle or "keiner, nur Einstellwerte im Netz"])
+    w.writerow(["Zusammenfassung", zusammenfassung(bloecke)])
+    w.writerow(["Hinweis", "Werte aus dem Schutz-Engineering-Tool. Tool-Vorgaben, vor der "
+                           "Parametrierung am Gerät gegen Handbuch und Netzdaten prüfen."])
+    w.writerow([])
+    w.writerow(["Element", "Bezeichnung", "Gerät", "Hauptschutz", "Art", *_SPALTEN, "Status",
+                "Hinweis"])
+    for b in bloecke:
+        for z in b.zeilen:
+            w.writerow([b.element, b.bezeichnung, b.geraet, b.hauptschutz, z.art, z.stufe, z.rolle,
+                        z.ansprechwert, z.zeit, z.tab_netz, z.grund, z.adresse,
+                        "Vorschlag, noch nicht übernommen" if z.status else "", z.hinweis])
+    return "﻿" + puffer.getvalue()

@@ -50,6 +50,7 @@ import netz_diagramm
 import netz_einstellliste
 import netz_erdfehler
 import netz_formular
+import netz_herkunft
 import netz_kurzschluss
 import netz_parameter
 import netz_ring
@@ -521,7 +522,7 @@ def _bearbeiten(netz: Netz) -> None:
         st.dataframe(pd.DataFrame([{
             "Element": e.id, "Typ": TYP_TEXT[e.typ], "Bezeichnung": e.name,
             "von": e.von or "–", "nach": e.nach or "–", "Zustand": e.zustand,
-            "Parameter": len(e.p),
+            "Parameter": netz_herkunft.zahl_parameter(e.p),
         } for e in sorted(elemente.values(), key=lambda e: e.id)]), width="stretch", hide_index=True)
 
 
@@ -947,10 +948,8 @@ def _ring(netz: Netz, dt_soll: float, aktuell, ik_an: bool = False):
     if rv.uebernehmbar:
         if st.button("✅ Ringvorschlag ins Netz übernehmen", key="netz_ring_uebernehmen"):
             je_element = rv.parameter_je_element()
-            for eid, p_neu in je_element.items():
-                p_alt = dict(netz.elemente[eid].p)
-                p_alt.update(p_neu)
-                netz.parameter_setzen(eid, p_alt)
+            netz_herkunft.uebernehmen(netz, je_element,
+                                      netz_einstellliste.aus_ringvorschlag(rv), dt_soll)
             _erfolg(f"Ringvorschlag übernommen: {len(rv.geaendert)} Werte in "
                     f"{len(je_element)} Elementen gesetzt.")
     with st.expander("Details: alle Werte mit Herleitung"):
@@ -1022,11 +1021,10 @@ def _vorschlag(netz: Netz, adapter, dt_soll: float, ziel: Netz | None = None):
                    "schreibt sie in die Element-Parameter des Netzes (nicht in die Betriebsmittel-"
                    "Tabs).")
         if st.button("✅ Vorschlag ins Netz übernehmen", key="netz_vorschlag_uebernehmen"):
+            # Tab-Wert und Grund je Aenderung merken (Paket B, Uebersicht je Geraet)
             je_element = vor.parameter_je_element()
-            for eid, p_neu in je_element.items():
-                p_alt = dict(ziel.elemente[eid].p)
-                p_alt.update(p_neu)
-                ziel.parameter_setzen(eid, p_alt)
+            netz_herkunft.uebernehmen(ziel, je_element,
+                                      netz_einstellliste.aus_gesamtvorschlag(vor), dt_soll)
             _erfolg(f"Staffelvorschlag übernommen: {n_strom} Ansprechwerte und {n_zeit} Zeiten in "
                     f"{len(je_element)} Elementen gesetzt.")
 
@@ -1185,7 +1183,7 @@ def _erdfehler(netz: Netz, adapter, ziel: Netz, dt_soll: float):
         st.caption(f"{len(ev.geaendert)} Zeiten würden geändert. Die Übernahme schreibt sie in die "
                    "Element-Parameter des Netzes (nicht in die Betriebsmittel-Tabs).")
         if st.button("✅ Erdvorschlag ins Netz übernehmen", key="netz_erde_uebernehmen"):
-            geaendert = netz_erdfehler.vorschlag_uebernehmen(ziel, ev)
+            geaendert = netz_erdfehler.vorschlag_uebernehmen(ziel, ev, dt_soll)
             _erfolg(f"Erdvorschlag übernommen: {len(ev.geaendert)} Zeiten in "
                     f"{len(geaendert)} Elementen gesetzt.")
     with st.expander("Details: alle Erdstufen und Herleitung"):
@@ -1242,9 +1240,10 @@ def _einstellliste(netz: Netz, adapter, dt_soll: float, vor, rv, ev=None) -> Non
     """
     grphead("Einstellliste (Export)")
     if not st.toggle("Einstellliste anzeigen und als CSV exportieren", key="netz_liste_an",
-                     help="Je Schutzstufe eine Zeile mit Messort, Wandler, Ansprechwert primär und "
-                          "sekundär, Zeit und DIGSI-Adresse. Mit gewähltem Vorschlag zusätzlich die "
-                          "neuen Werte mit Begründung. Herleitung: docs/tool_vorgabe_einstellliste.md."):
+                     help="Übersicht je Gerät: wie jedes Gerät im Netz eingestellt wird, mit Rolle "
+                          "und dem Vergleich zur Vorgabe des Betriebsmittel-Tabs. Alle Spalten: je "
+                          "Schutzstufe Messort, Wandler, Ansprechwert primär und sekundär, Zeit und "
+                          "DIGSI-Adresse. Herleitung: docs/tool_vorgabe_einstellliste.md."):
         return
     quellen = {"Einstellwerte im Netz (Ist)": ("", {})}
     if vor is not None and vor.zeit is not None and vor.zeit.pruefung is not None:
@@ -1269,6 +1268,11 @@ def _einstellliste(netz: Netz, adapter, dt_soll: float, vor, rv, ev=None) -> Non
     _meldungen(liste.meldungen)
     if not liste.zeilen:
         return
+    ansicht = st.radio("Ansicht", [ANSICHT_GERAET, ANSICHT_ALLE], horizontal=True,
+                       key="netz_liste_ansicht")
+    if ansicht == ANSICHT_GERAET:
+        _uebersicht_je_geraet(netz, adapter, liste, name)
+        return
     st.dataframe(pd.DataFrame(netz_einstellliste.als_tabelle(liste)), width="stretch", hide_index=True)
     st.caption("Von der Quelle zur Last. Sekundärwert = Primärwert / Wandlerübersetzung des Messorts. "
                "Adressen stehen nur dort, wo das Tool sie aus dem Betriebsmittel-Tab kennt, leere "
@@ -1277,6 +1281,33 @@ def _einstellliste(netz: Netz, adapter, dt_soll: float, vor, rv, ev=None) -> Non
     st.download_button("💾 Einstellliste als CSV", key="netz_liste_csv", mime="text/csv",
                        data=netz_einstellliste.als_csv(liste, stand=date.today().strftime("%d.%m.%Y")),
                        file_name="einstellliste.csv")
+
+
+ANSICHT_GERAET = "Übersicht je Gerät"
+ANSICHT_ALLE = "Alle Spalten"
+
+
+def _uebersicht_je_geraet(netz: Netz, adapter, liste, quelle: str) -> None:
+    """
+    So wird jedes Geraet eingestellt (Paket B): je Geraet Hauptschutz und gestaffelte Stufen,
+    Vergleich mit der Tab-Vorgabe und Grund. Daten aus netz_einstellliste.uebersicht.
+    """
+    bloecke = netz_einstellliste.uebersicht(netz, liste, adapter,
+                                            netz_schutzrollen.ermittle(netz, adapter))
+    if not bloecke:
+        st.caption("Keine Übersicht möglich.")
+        return
+    st.markdown(f"**{netz_einstellliste.zusammenfassung(bloecke)}**")
+    st.markdown(netz_einstellliste.als_html(bloecke), unsafe_allow_html=True)
+    st.caption("Je Gerät die gestaffelten Stufen mit dem Wert, der im Netz gilt. „Tab → Netz“ "
+               "vergleicht mit dem Wert, den der Betriebsmittel-Tab mit denselben Netzdaten liefert. "
+               "Gelb: für die Selektivität geändert, mit Grund. Der Tab-Wert wird beim Übernehmen "
+               "eines Vorschlags gemerkt und mit dem Netz gespeichert. Alle anderen Funktionen "
+               "(Differentialschutz, Überlast, ...) bleiben wie im Tab.")
+    st.download_button("💾 Übersicht je Gerät als CSV", key="netz_uebersicht_csv", mime="text/csv",
+                       data=netz_einstellliste.uebersicht_csv(
+                           bloecke, netz.name, date.today().strftime("%d.%m.%Y"), quelle),
+                       file_name="einstellung_je_geraet.csv")
 
 
 # ── Einstieg ─────────────────────────────────────────────────────────────────

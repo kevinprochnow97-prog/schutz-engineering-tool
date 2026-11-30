@@ -509,15 +509,14 @@ def _vorschlag(netz, adapter, kurzschluss, dt_soll, t_min, erg) -> ErdVorschlagE
     return erg
 
 
-def vorschlag_uebernehmen(netz: Netz, vorschlag: ErdVorschlagErgebnis) -> list:
+def vorschlag_uebernehmen(netz: Netz, vorschlag: ErdVorschlagErgebnis,
+                          dt_soll: float = KN.dt_Staffel_soll) -> list:
     """
     Vorgeschlagene Zeiten in das Netzmodell schreiben (atomar je Element ueber
-    Netz.parameter_setzen). Rueckgabe: Liste der geaenderten Element-IDs.
+    Netz.parameter_setzen). Tab-Wert und Grund jeder Aenderung werden gemerkt (netz_herkunft,
+    30.11.2026). Rueckgabe: Liste der geaenderten Element-IDs.
     """
-    geaendert = []
-    for eid, werte in sorted(vorschlag.parameter_je_element().items()):
-        p = dict(netz.elemente[eid].p)
-        p.update(werte)
-        netz.parameter_setzen(eid, p)
-        geaendert.append(eid)
-    return geaendert
+    import netz_einstellliste                   # spaet, vermeidet einen Importkreis
+    import netz_herkunft
+    return netz_herkunft.uebernehmen(netz, vorschlag.parameter_je_element(),
+                                     netz_einstellliste.aus_erdvorschlag(vorschlag), dt_soll)

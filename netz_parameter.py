@@ -30,6 +30,7 @@ import konstanten_leitung
 import konstanten_motor
 import konstanten_netz
 import konstanten_trafo
+import netz_herkunft
 from netz_modell import ModellFehler, Netz
 
 ZAHL = "zahl"
@@ -330,5 +331,6 @@ def parameter_aendern(netz: Netz, eid: str, werte: dict) -> str:
         raise ModellFehler("\n".join(fehler))
     if not geaendert:
         return f"{eid}: keine Änderung an den Parametern."
-    netz.parameter_setzen(eid, p)
+    # Tab-Wert merken, Grund "von Hand im Netz geaendert" (netz_herkunft, 30.11.2026)
+    netz.parameter_setzen(eid, netz_herkunft.von_hand(e.p, p))
     return f"Parameter von {eid} geändert: {'; '.join(geaendert)}."

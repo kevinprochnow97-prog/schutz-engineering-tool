@@ -741,6 +741,10 @@ def test_einstellliste_ist_und_vorschlag():
     assert len(at.dataframe) == 7 and len(at.get("download_button")) == 1   # nur Netz speichern, Liste aus
     at.toggle(key="netz_liste_an").set_value(True).run()
     _keine_ausnahme(at)
+    # Standard: Uebersicht je Geraet (HTML, keine Tabelle), dann die breite Liste
+    assert at.radio(key="netz_liste_ansicht").value == "Übersicht je Gerät"
+    assert len(at.dataframe) == 7 and len(at.get("download_button")) == 2
+    at.radio(key="netz_liste_ansicht").set_value("Alle Spalten").run()
     assert len(at.dataframe) == 8 and len(at.get("download_button")) == 2
     liste = at.dataframe[7].value
     assert len(liste) == 16 and "geändert" not in liste.columns          # Ist-Liste ohne Vorschlagsspalten
@@ -771,6 +775,7 @@ def test_einstellliste_ring():
     at = _start()
     _klick(at, "netz_btn_beispiel_ring")
     at.toggle(key="netz_liste_an").set_value(True).run()
+    at.radio(key="netz_liste_ansicht").set_value("Alle Spalten").run()
     at.toggle(key="netz_ring_vorschlag_an").set_value(True).run()
     _keine_ausnahme(at)
     assert "Ringvorschlag" in at.radio(key="netz_liste_quelle").options
@@ -779,6 +784,45 @@ def test_einstellliste_ring():
     liste = at.dataframe[-1].value
     assert "geändert" in liste.columns and "ja" in set(liste["geändert"])
     print("Einstellliste Ring OK.")
+
+
+def _uebersicht_text(at) -> str:
+    return " ".join(str(m.value) for m in at.markdown)
+
+
+def test_uebersicht_je_geraet():
+    """Paket B (30.11.2026): Uebersicht vor, mit und nach dem Staffelvorschlag."""
+    at = _beispiel()
+    at.toggle(key="netz_liste_an").set_value(True).run()
+    _keine_ausnahme(at)
+    text = _uebersicht_text(at)
+    assert "Alle 6 Geräte sind so eingestellt, wie ihr Tab es vorgibt." in text
+    assert "class='ue-tab'" in text and "Hauptschutz: 87T Differentialschutz" in text
+    # Vorschlag waehlen: Abweichungen als Vorschlag, noch nicht uebernommen
+    at.toggle(key="netz_vorschlag_an").set_value(True).run()
+    at.radio(key="netz_liste_quelle").set_value("Staffelvorschlag").run()
+    _keine_ausnahme(at)
+    text = _uebersicht_text(at)
+    assert "4 von 6 Geräten weichen für die Selektivität von der Tab-Vorgabe ab (11 Werte)" in text
+    assert "11 Werte stammen aus dem gewählten Vorschlag" in text
+    assert "0,50 s → 1,00 s" in text and "Vorschlag, noch nicht übernommen" in text
+    # Uebernehmen: Tab-Wert und Grund bleiben sichtbar, auch in der Ist-Liste
+    _klick(at, "netz_vorschlag_uebernehmen")
+    _keine_ausnahme(at)
+    netz = at.session_state["netz_modell"]
+    assert netz.elemente["T1"].p["_grund:t_I_Ph"].startswith("0,30 s über T1 (US)")
+    text = _uebersicht_text(at)
+    assert "4 von 6 Geräten weichen für die Selektivität von der Tab-Vorgabe ab (11 Werte)" in text
+    assert "noch nicht übernommen" not in text and "0,50 s → 1,00 s" in text
+    assert "1,2 × Ik max hinter T1 (US)" in text
+    at.radio(key="netz_liste_quelle").set_value("Einstellwerte im Netz (Ist)").run()
+    assert "(11 Werte)" in _uebersicht_text(at)                        # auch ohne Vorschlag
+    # Elementtabelle zaehlt die Merkfelder nicht mit
+    elemente = at.dataframe[1].value.set_index("Element")
+    merk = [k for k in netz.elemente["T1"].p if k.startswith(("_tab:", "_grund:"))]
+    assert len(merk) == 9 and len(netz.elemente["T1"].p) == 13 + 9    # 8 aus dem Tab + 5 vom Vorschlag
+    assert elemente.loc["T1", "Parameter"] == 13
+    print("Übersicht je Gerät OK: Ist, Vorschlag offen, nach Übernahme mit Tab-Wert und Grund.")
 
 
 # ── 15. Erdfehler (Entscheidung 25.11.2026) ──────────────────────────────────
@@ -827,6 +871,7 @@ def test_erdfehler_einstellliste():
     at.toggle(key="netz_erde_an").set_value(True).run()
     at.toggle(key="netz_erde_vorschlag_an").set_value(True).run()
     at.toggle(key="netz_liste_an").set_value(True).run()
+    at.radio(key="netz_liste_ansicht").set_value("Alle Spalten").run()
     _keine_ausnahme(at)
     wahl = at.radio(key="netz_liste_quelle")
     assert "Erdvorschlag" in wahl.options

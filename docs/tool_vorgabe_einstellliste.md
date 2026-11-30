@@ -1,6 +1,6 @@
 # Tool-Vorgabe: Einstellliste
 
-Stand: 17.11.2026 | Gilt für `netz_einstellliste.py` und den Abschnitt „Einstellliste (Export)“ in `tab_netz.py`
+Stand: 30.11.2026 | Gilt für `netz_einstellliste.py`, `netz_herkunft.py` und den Abschnitt „Einstellliste (Export)“ in `tab_netz.py`
 
 > **Einordnung:** Die Einstellliste ist das Ergebnis der Netzplanung in der Form, in der es weitergegeben
 > wird (Betreuer, Inbetriebnahme). Das Modul **rechnet fachlich nichts**: Stufen kommen aus
@@ -62,3 +62,52 @@ bleiben unberührt.
 | 3 | Sekundärwert rechnet mit dem Wandler der Elementparameter. Bei Leitungen mit Geräten an beiden Enden gilt die Übersetzung des Messorts, nicht die des Gegenendes. | Mit realem Netz prüfen |
 | 4 | Die Liste enthält keine Erdfehlerstufen, Differentialschutz oder Richtungsstufen, weil der Adapter sie noch nicht liefert. | Folgt mit dem Adapter |
 | 5 | Der Stand in der CSV ist das Erzeugungsdatum, kein Versionsstand der Tool-Vorgaben. | Bei Bedarf Tool-Version ergänzen |
+
+## 6. Übersicht je Gerät (Paket B, 30.11.2026)
+
+**Anlass (Kevin):** Am Ende soll eine sehr übersichtliche Tabelle zeigen, wie jedes Gerät
+eingestellt werden muss. Ein Trafo oder Motor kann im Netz bewusst anders stehen als im
+Betriebsmittel-Tab, damit das Gesamtnetz selektiv ist. Das soll mit Grund sichtbar sein.
+
+**Ansicht:** In der Einstellliste gibt es zwei Ansichten, Standard ist „Übersicht je Gerät“, die
+bisherige Liste heißt „Alle Spalten“ (unverändert, CSV wie bisher). Die Übersicht hat je Gerät eine
+Kopfzeile (Element, Bezeichnung, Gerät, Hauptschutz aus `netz_schutzrollen`, Zahl der abweichenden
+Werte) und je gestaffelter Stufe eine Zeile:
+
+| Spalte | Inhalt |
+|---|---|
+| Stufe, Rolle | Stufe des Adapters, Rolle aus `netz_schutzrollen` (Erdstufen mit Vermerk „Erde“) |
+| Ansprechwert | Wert, der im Netz gilt: primär, × IN, sekundär |
+| Zeit | UMZ-Zeit, bei AMZ T-Multiplikator und Kennlinie |
+| Tab → Netz | „wie Tab“ oder z. B. „0,50 s → 1,00 s“, „600 A → 1701 A“. Abweichende Zeilen gelb |
+| Grund | aus dem gewählten Vorschlag (Vermerk „Vorschlag, noch nicht übernommen“) oder aus den Merkfeldern |
+| Adresse | DIGSI-Adressen wie in der Liste, mit Hinweis (z. B. U/AMZ-Phase 2) |
+
+Ein Satz darüber fasst zusammen, z. B. „4 von 6 Geräten weichen für die Selektivität von der
+Tab-Vorgabe ab (11 Werte)“. Gezählt werden Werte, nicht Stufen: neue Zeit und neuer Strom an einer
+Stufe sind zwei Werte. So stimmt die Zahl mit dem Staffelvorschlag überein (3 Ansprechwerte + 8 Zeiten).
+CSV der Übersicht: `einstellung_je_geraet.csv`, gleiches Format wie die Liste (Semikolon,
+Dezimalkomma, BOM), eine Zeile je Stufe mit den Gerätedaten.
+
+**Was „Tab-Vorgabe“ heißt (Entscheidung Kevin 30.11.2026: bei Übernahme merken):**
+
+- Beim Übernehmen eines Vorschlags (Staffel-, Ring-, Erdvorschlag) merkt `netz_herkunft` je
+  geändertem Schlüssel den Wert davor in `_tab:<Schlüssel>` (None = war nicht gesetzt, dann gilt
+  die Werksvoreinstellung) und den Grund in `_grund:<Schlüssel>`. Die Merkfelder stehen im
+  Parametersatz und werden mit dem Netz gespeichert. Rechenkerne, Adapter und Parameter-Editor
+  lesen sie nicht. Die Elementtabelle zählt sie nicht mit.
+- Die Tab-Vorgabe einer Stufe ist der Stufenwert, den der Adapter mit den gemerkten Werten liefert
+  (`netz_herkunft.tab_netz`), mit denselben Knotendaten (Ik, UN, Sternpunkt). Verglichen wird der
+  wirksame Stufenwert, nicht der Parameter. Grund: Der Zeitvorschlag schreibt bei einem Element
+  alle Zeiten fest, auch unveränderte. Diese erscheinen nicht als Abweichung.
+- Wert wieder gleich der Tab-Vorgabe: die Merkfelder fallen weg. Zweimal übernehmen ändert nichts.
+- Parameter-Editor: Tab-Wert wird ebenfalls gemerkt, Grund „von Hand im Netz geändert“. Ändern
+  andere Daten (z. B. Sn) den Stufenwert, nennt der Grund den Parameter („Daten im Netz geändert
+  (Sn_MVA)“). Ein anderer Wandler ändert nur den Sekundärwert und ist keine Abweichung.
+- „Parameter aus Tab übernehmen“ ersetzt den Satz: er ist die neue Tab-Vorgabe, Merkfelder weg.
+- Netze, die vor dem 30.11.2026 gespeichert wurden, haben keine Merkfelder. Dort zeigt die
+  Übersicht „wie Tab“ für alles, was schon übernommen war.
+
+**Tests:** `test_netz_herkunft.py` (Kern: nach jeder Übernahme liefert `tab_netz` exakt die Stufen
+von vorher, für Staffel-, Ring- und Erdvorschlag; jede Abweichung hat einen Grund), UI:
+`test_tab_netz.py::test_uebersicht_je_geraet`.
