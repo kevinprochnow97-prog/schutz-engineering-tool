@@ -34,15 +34,16 @@ Tool neue Werte vor und gibt am Ende eine Einstellliste aus.
 | 18 | Fehlerarten im Kurzschluss (Paket C) | Alle Anzeigen nennen die Fehlerart (Ik″ max 3-pol., Ik″ min 2-pol., Ik1″ 1-pol.). Prüfung nach DIN EN 60909-0, welche Fehlerart den größten Strom liefert, Übersicht „Welcher Strom wofür“ | ✅ fertig (30.11.2026), unabhängig im Leitersystem gegengerechnet |
 | 19 | Hauptschutz und Rollen (Paket A) | Hauptschutz je Betriebsmittel, Rolle jeder Stufe, Inventur aller Funktionen der Tabs, 50-2-Fenster des Motors mit Netzdaten | ✅ fertig (30.11.2026) |
 | 20 | Übersichtliche Ausgabetabelle je Gerät (Paket B) | Wie jedes Gerät im Netz eingestellt werden muss: Tab-Wert, Netz-Wert, Rolle, Grund. Tab-Wert und Grund werden bei der Übernahme gemerkt | ✅ fertig (30.11.2026) |
+| 21 | Unabhängige Gegenprüfung (Paket F) | pandapower rechnet für jeden Fehlerort den Strom durch jeden Wandler, Auslösefolge je Fehler, Motorbeitrag abklingend nach DIN EN 60909-0, Ring je Lage | ✅ fertig (30.11.2026), Staffel- und Ringvorschlag unabhängig bestätigt |
 | – | Drag & Drop, Richtungsstufen, mehrere Einspeisungen, Erdfehler im Ring | Bewusst nicht in diesem Zeitraum. Betreuer 25.11.2026: Netzausgestaltung nicht komplexer | ➖ später |
 
 ## Wie weit sind wir?
 
 Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 
-- 17 von 20 Bausteinen sind fertig, das sind alle fachlichen Bausteine (seit 25.11.2026 mit Erdfehler,
-  seit 30.11.2026 mit Fehlerarten, Hauptschutz und Übersicht je Gerät).
-- Es gibt 261 automatische Tests, alle grün.
+- 18 von 21 Bausteinen sind fertig, das sind alle fachlichen Bausteine (seit 25.11.2026 mit Erdfehler,
+  seit 30.11.2026 mit Fehlerarten, Hauptschutz, Übersicht je Gerät und Gegenprüfung).
+- Es gibt 272 automatische Tests, alle grün.
 - Zeitlich sind wir nach knapp 3 von 6 Wochen weit vorne, auch mit dem Erdfehler. Die restlichen
   gut 3 Wochen reichen für Feinschliff, Programmpaket, Betreuer-Antworten und die Doku.
 
@@ -50,7 +51,7 @@ Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 
 **Beim Tool**
 - Die `.spec` für das Programmpaket ergänzen (Module `netz_formular`, `netz_parameter`,
-  `netz_einstellliste`, `netz_kurzschluss`, `netz_diagramm`, `netz_erdfehler`, `netz_schutzrollen`, neu `netz_herkunft`) und den Build
+  `netz_einstellliste`, `netz_kurzschluss`, `netz_diagramm`, `netz_erdfehler`, `netz_schutzrollen`, `netz_herkunft`, neu `netz_gegenpruefung`) und den Build
   einmal testen. Das neue Beispielnetz `beispielnetze/industrie_10kV_noe.json` mitnehmen.
 - Einen ruhigen Durchlauf im Browser mit einem selbst gebauten Netz machen und notieren, was
   unklar oder umständlich ist.
@@ -111,3 +112,4 @@ Die Herleitungen stehen in den `tool_vorgabe_*.md`-Dateien im selben Ordner.
 | Hauptschutz | Rollen aus den Rechenkernen: Trafo ab 5 MVA 87T, darunter Buchholz + UMZ, Leitung nach Gerät (21 oder 87L), Motor 50-2 + 49 (`tool_vorgabe_schutzrollen.md`) |
 | Richtung der Staffelung | Von unten nach oben (vom Verbraucher zur Einspeisung), so arbeitet das Tool schon |
 | Tab-Vorgabe | Wird beim Übernehmen eines Vorschlags im Element gemerkt (Merkfelder `_tab:` / `_grund:`), Übersicht je Gerät als Standardansicht der Einstellliste |
+| Gegenprüfung | pandapower optional, Phasenfehler 3-polig max (Motorbeitrag mit μ·q zur Verzögerung der Stufe, p = 1) und 2-polig min, Ring je Lage (`tool_vorgabe_gegenpruefung.md`) |
