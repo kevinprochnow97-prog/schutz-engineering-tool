@@ -621,10 +621,16 @@ def show():
             rows.append(("87T", x["name"], f"{deg(x['faktor'])}", x["einheit"],
                          f"7UT613: {x['adresse']}{kontrolle}"))
         rows += [
-            ("50/51", "I> Phase OS",  f"{de(umz['OS']['I_sek'], 4)}",  "A sek.", "Adr.2014 (A) bzw. 2015 (I/InS) / t 2016"),
-            ("50/51", "I>> Phase OS", f"{de(umz['OS']['IHH_sek'], 4)}", "A sek.", "Adr.2011 (A) bzw. 2012 (I/InS) / t 2013"),
-            ("50/51", "I> Phase US",  f"{de(umz['US']['I_sek'], 4)}",  "A sek.", "Adr.2114 (A) bzw. 2115 (I/InS) / t 2116 (U/AMZ-Phase 2)"),
-            ("50/51", "I>> Phase US", f"{de(umz['US']['IHH_sek'], 4)}", "A sek.", "Adr.2111 (A) bzw. 2112 (I/InS) / t 2113 (U/AMZ-Phase 2)"),
+            # Funktion einer Seite zugeordnet -> Einstellung in I/InS (7UT613 Hdb. 2.4.1, Hinweis).
+            # A-Adresse (2014 usw.) nur bei Zuordnung zu einer Messstelle.
+            ("50/51", "I> Phase OS",  f"{deg(umz['f_I'])}",      "I/InS",
+             f"Adr.2015 / t 2016 · = {de(umz['OS']['I_sek'], 4)} A sek. (Messstelle: Adr.2014 in A)"),
+            ("50/51", "I>> Phase OS", f"{deg(umz['f_IHH_OS'])}", "I/InS",
+             f"Adr.2012 / t 2013 · = {de(umz['OS']['IHH_sek'], 4)} A sek. (Messstelle: Adr.2011 in A)"),
+            ("50/51", "I> Phase US",  f"{deg(umz['f_I'])}",      "I/InS",
+             f"Adr.2115 / t 2116 (U/AMZ-Phase 2) · = {de(umz['US']['I_sek'], 4)} A sek. (Messstelle: Adr.2114 in A)"),
+            ("50/51", "I>> Phase US", f"{deg(umz['f_IHH_US'])}", "I/InS",
+             f"Adr.2112 / t 2113 (U/AMZ-Phase 2) · = {de(umz['US']['IHH_sek'], 4)} A sek. (Messstelle: Adr.2111 in A)"),
             ("49", "k-Faktor",  f"{de(b49['k_Faktor'], 2)}", "x IN", "Adr.4202"),
             ("49", "τ thermisch", f"{de(b49['tau_min'], 0)}", "min", "Adr.4203  ← MINUTEN!"),
             ("49", "Θ-Warnstufe", f"{de(b49['Theta_Warn_pct'], 0)}", "%", "Adr.4204"),

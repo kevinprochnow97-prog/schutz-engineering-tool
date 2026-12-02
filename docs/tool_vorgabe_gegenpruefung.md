@@ -74,9 +74,20 @@ Ik an jedem Knoten gegen die Toolrechnung (`netz_kurzschluss`), 3-polig max mit 
 |---|---|---|
 | Referenznetz | 6 von 12 Fällen rot (z. B. K5: L2 Iph>> 600 A löst bei 1407 A gleichzeitig mit T2 aus) | alle 12 grün (Staffelvorschlag) |
 | Netz mit niederohmiger Erdung | rot | alle 14 grün (Staffelvorschlag) |
-| Ringnetz, jede Trennstellenlage | rot | alle drei Lagen mit je 12 Fällen grün (Ringvorschlag) |
+| Ringnetz, jede Trennstellenlage, Ik „eingegeben“ | rot | alle drei Lagen mit je 12 Fällen grün (Ringvorschlag) |
+| Ringnetz, jede Trennstellenlage, Ik „berechnet“ (Standard im Tab) | rot | rot in allen drei Lagen (K34 offen 4, L1 offen 6, L2 offen 2 von 12 Fällen), siehe unten |
 
-Damit ist der Staffel- und der Ringvorschlag des Tools unabhängig bestätigt.
+Damit ist der Staffelvorschlag unabhängig bestätigt, der Ringvorschlag für eingegebene Ik.
+
+**Ring mit berechneten Ik (Befund 01.12.2026).** Mit den je Lage berechneten Strömen ist die
+I>>-Stromstaffelung in einzelnen Lagen nicht mehr wirksam (kleineres Ik-Gefälle). Die
+Zeitkette wird länger: T1 (US) 1,40 s, T1 (OS) 1,70 s, aber der Netzbetreiber löst bei
+1,20 s aus. Das Tool meldet das schon im Ringvorschlag („Kette passt nicht unter den Schutz des
+Netzbetreibers“). Die Gegenprüfung bestätigt es unabhängig: an K2 löst E1 vor T1 (US) aus, an K3
+bzw. K4 liegt L2 Iph> mit 1,10 s nur 0,10 s unter E1. Toolrechnung und Gegenprüfung stimmen also
+überein. Das Beispielnetz ist mit E1 = 1,20 s für den Ring mit berechneten Ik nicht selektiv
+einstellbar. Abhilfe ist eine Netzfrage (Absprache mit dem Netzbetreiber über die Zeit am
+Übergabepunkt, weniger Staffelstufen), keine Rechenfrage. Ein Test hält beide Fälle fest.
 
 ## 5. Grenzen
 

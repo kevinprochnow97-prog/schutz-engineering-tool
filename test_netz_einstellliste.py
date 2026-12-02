@@ -18,7 +18,9 @@ import csv
 import io
 from pathlib import Path
 
+import calc_trafo
 import konstanten_leitung
+import konstanten_trafo
 import netz_adapter
 import netz_einstellliste as E
 import netz_ring
@@ -136,15 +138,16 @@ def test_adressen_der_i_stufen():
     """Prüfpunkt 1: alle I>-Stufen haben eine Adresse, geprüft am 17.11.2026 gegen die Handbücher."""
     liste = E.erstelle(_netz())
     z = {(x.element, x.stufe): x for x in liste.zeilen}
-    assert z[("T1", "I> OS")].adresse_strom == "Adr.2014" and z[("T1", "I> OS")].adresse_zeit == "Adr.2016"
-    assert z[("T1", "I>> OS")].adresse_strom == "Adr.2011"            # unveraendert
+    # 7UT613: U/AMZ-Phase einer Seite zugeordnet -> I/InS-Adressen (Hdb. 2.4.1, Korrektur 02.12.2026)
+    assert z[("T1", "I> OS")].adresse_strom == "Adr.2015" and z[("T1", "I> OS")].adresse_zeit == "Adr.2016"
+    assert z[("T1", "I>> OS")].adresse_strom == "Adr.2012"
     assert z[("L1", "Iph>")].adresse_strom.startswith("Iph> Adr.2620")
     assert z[("M1", "I> (50-1)")].adresse_strom == "Adr.1204" and z[("M1", "Ip")].adresse_strom == "Adr.1207"
     # Trafo US: zweite Ueberstromfunktion (7UT613, U/AMZ-Phase 2)
     for t in ("T1", "T2"):
-        assert z[(t, "I> US")].adresse_strom.startswith("Adr.2114")
+        assert z[(t, "I> US")].adresse_strom.startswith("Adr.2115")
         assert z[(t, "I> US")].adresse_zeit.startswith("Adr.2116")
-        assert z[(t, "I>> US")].adresse_strom.startswith("Adr.2111")
+        assert z[(t, "I>> US")].adresse_strom.startswith("Adr.2112")
         assert z[(t, "I>> US")].adresse_zeit.startswith("Adr.2113")
     # Motor: 50-1 Zeit 1205, 51 Zeitfaktor 1208 (IEC) bzw. 1209 (ANSI), 50-2 Zeit 1203
     assert z[("M1", "I> (50-1)")].adresse_zeit == "Adr.1205"
@@ -161,41 +164,63 @@ def test_adressen_der_i_stufen():
     print(f"I>-Adressen OK: {n_strom} von {len(liste.zeilen)} Stufen, nur der Netzbetreiber bleibt leer.")
 
 
-def test_adresse_nach_nennstrom():
-    """7UT613: 1 A -> Adr., 5 A -> Adr. + 1, unbekannt -> beide. Nur Trafo-Ansprechwerte, Zeiten nie."""
+def test_trafo_adresse_in_i_ins():
+    """
+    7UT613 (Hdb. C53000-G1100-C160-3, 2.4.1 Hinweis und Tabelle 2.4.2.2): Ist der Ueberstromzeitschutz
+    einer Seite zugeordnet, gilt die I/InS-Adresse (2012, 2015, 2112, 2115), sonst die A-Adresse
+    (2011, 2014, 2111, 2114). Die Paare sind A bzw. I/InS, NICHT 1 A bzw. 5 A: die Adresse haengt nicht
+    vom Wandler-Sekundaerstrom ab (Korrektur 02.12.2026 der Umschaltung vom 17.11.2026).
+    """
+    n = _netz()
+    vorher = {(x.element, x.stufe): x.adresse_strom for x in E.erstelle(n).zeilen if x.typ == "trafo"}
+    assert vorher[("T1", "I>> OS")] == "Adr.2012" and vorher[("T1", "I> OS")] == "Adr.2015"
+    for wert in (5, 2):                                  # 5-A- und ungewoehnlicher Wandler: gleiche Adressen
+        p = dict(n.elemente["T1"].p)
+        p.update(CT_OS_Sek=wert, CT_US_Sek=wert)
+        n.parameter_setzen("T1", p)
+        z = {(x.element, x.stufe): x for x in E.erstelle(n).zeilen}
+        assert {k: v.adresse_strom for k, v in z.items() if v.typ == "trafo"} == vorher
+        assert z[("T1", "I> OS")].adresse_zeit == "Adr.2016"
+    # Der einzustellende Wert ist der Faktor auf den Seitennennstrom (S_N, U_N der Seite)
     n = _netz()
     z = {(x.element, x.stufe): x for x in E.erstelle(n).zeilen}
-    assert z[("T1", "I>> OS")].adresse_strom == "Adr.2011"                       # 1 A: unveraendert
-    p = dict(n.elemente["T1"].p)
-    p.update(CT_OS_Sek=5, CT_US_Sek=5)
-    n.parameter_setzen("T1", p)
-    z = {(x.element, x.stufe): x for x in E.erstelle(n).zeilen}
-    assert z[("T1", "I>> OS")].adresse_strom == "Adr.2012" and z[("T1", "I> OS")].adresse_strom == "Adr.2015"
-    assert z[("T1", "I>> US")].adresse_strom.startswith("Adr.2112")
-    assert z[("T1", "I> US")].adresse_strom.startswith("Adr.2115")
-    assert z[("T1", "I> OS")].adresse_zeit == "Adr.2016"                         # Zeit-Adresse bleibt
-    assert z[("T2", "I>> OS")].adresse_strom == "Adr.2011"                       # anderes Element: 1 A
-    p = dict(n.elemente["T1"].p)
-    p["CT_OS_Sek"] = 2                                   # weder 1 A noch 5 A (ohne Angabe liefert der Adapter keine Stufen)
-    n.parameter_setzen("T1", p)
-    z = {(x.element, x.stufe): x for x in E.erstelle(n).zeilen}
-    assert z[("T1", "I>> OS")].adresse_strom == "Adr.2011 (1 A) / 2012 (5 A)"     # ungewoehnlich: beide
-    assert z[("T1", "I>> US")].adresse_strom.startswith("Adr.2112")              # US-Seite weiter 5 A
+    g = calc_trafo.grundgroessen(netz_adapter.erzeuge_schutzstufen(n).p_voll["T1"])
+    assert abs(z[("T1", "I> OS")].faktor_IN - z[("T1", "I> OS")].I_prim_A / g["IN_OS_prim"]) < 1e-9
+    assert abs(z[("T1", "I> US")].faktor_IN - z[("T1", "I> US")].I_prim_A / g["IN_US_prim"]) < 1e-9
     # kein Eingriff bei anderen Geraeten
     assert z[("L1", "Iph>")].adresse_strom.startswith("Iph> Adr.2620")
     assert z[("M1", "I> (50-1)")].adresse_strom == "Adr.1204"
-    # Hilfsfunktion direkt, auch mit Muell
-    assert E._strom_adresse_nach_nennstrom("trafo", "Adr.2014", "x") == "Adr.2014 (1 A) / 2015 (5 A)"
-    assert E._strom_adresse_nach_nennstrom("trafo", "", 5.0) == ""
-    assert E._strom_adresse_nach_nennstrom("motor", "Adr.1204", 5.0) == "Adr.1204"
-    print("Nennstrom-Umschaltung OK.")
+    # Pins im Trafo-Tab kommen aus derselben Quelle
+    assert konstanten_trafo.HERST["f_I_Ph"]["adr"] == "Adr.2015"
+    assert konstanten_trafo.HERST["f_I_Ph_HH_OS"]["adr"] == "Adr.2012"
+    assert konstanten_trafo.HERST["f_I_Ph_US"]["adr"].startswith("Adr.2115")
+    assert konstanten_trafo.HERST["f_I_Ph_HH_US"]["adr"].startswith("Adr.2112")
+    print("Trafo-Adressen OK: I/InS, unabhängig vom Wandler-Sekundärstrom.")
+
+
+def test_trafo_erde_adresse_unabhaengig_vom_wandler():
+    """U/AMZ-Erde (7UT613): Einstellung in A sek., Adr. 2411/2413 fuer 1-A- und 5-A-Wandler (Hdb. 2.4.2.2)."""
+    n = Netz.laden(Path(__file__).parent / "beispielnetze" / "industrie_10kV_noe.json")
+    def erde():
+        return {x.stufe: x for x in E.erstelle(n).zeilen if x.typ == "trafo" and x.art == "Erde"}
+    z1 = erde()
+    assert z1 and {k: v.adresse_strom for k, v in z1.items()} == {"IE>": "Adr.2413", "IE>>": "Adr.2411"}
+    eid = next(x.element for x in E.erstelle(n).zeilen if x.typ == "trafo" and x.art == "Erde")
+    n.parameter_setzen(eid, {**n.elemente[eid].p, "CT_E_Sek": 5})
+    z5 = erde()
+    assert {k: v.adresse_strom for k, v in z5.items()} == {"IE>": "Adr.2413", "IE>>": "Adr.2411"}
+    assert all("1-A- und 5-A" in v.hinweis for v in z5.values())
+    print("Erdstufe Trafo OK: Adresse unabhängig vom Wandler.")
 
 
 def test_hinweis_phase_2():
     liste = E.erstelle(_netz())
     for z in liste.zeilen:
         if z.typ == "trafo" and z.stufe.endswith("US"):
-            assert "U/AMZ-Phase 2" in z.hinweis and "430" in z.hinweis
+            assert "U/AMZ-Phase 2" in z.hinweis and "130" in z.hinweis and "430" in z.hinweis
+            assert "I/InS" in z.hinweis
+        elif z.typ == "trafo":
+            assert z.hinweis == E.TRAFO_EINHEIT
         else:
             assert z.hinweis == ""
     tab = E.als_tabelle(liste)
@@ -235,7 +260,8 @@ if __name__ == "__main__":
     test_csv()
     test_adressen_nur_aus_herst()
     test_adressen_der_i_stufen()
-    test_adresse_nach_nennstrom()
+    test_trafo_adresse_in_i_ins()
+    test_trafo_erde_adresse_unabhaengig_vom_wandler()
     test_hinweis_phase_2()
     test_hinweis_not_umz()
     test_fehlerfaelle()

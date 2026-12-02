@@ -749,7 +749,7 @@ def test_einstellliste_ist_und_vorschlag():
     liste = at.dataframe[7].value
     assert len(liste) == 16 and "geändert" not in liste.columns          # Ist-Liste ohne Vorschlagsspalten
     z = liste[(liste["Element"] == "T1") & (liste["Stufe"] == "I> OS")].iloc[0]
-    assert z["Adresse Ansprechwert"] == "Adr.2014" and z["Wandler"] == "150/1 A"
+    assert z["Adresse Ansprechwert"] == "Adr.2015" and z["Wandler"] == "150/1 A"
     assert "Staffelvorschlag" not in at.radio(key="netz_liste_quelle").options
     # Staffelvorschlag einschalten: neue Quelle, geaenderte Zeilen mit Begruendung
     at.toggle(key="netz_vorschlag_an").set_value(True).run()

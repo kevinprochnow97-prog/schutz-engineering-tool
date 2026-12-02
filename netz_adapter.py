@@ -229,6 +229,14 @@ def baue_p_voll(netz: Netz, element_id: str, zuspeisung: str | None = None) -> d
         k = kn[e.von]
         p["UN_kV"] = k.UN_kV
         p["stp_Netz"] = STP_MOTOR[k.sternpunkt]
+        # Ik min 2-pol. am Motorknoten (= Motorklemmen, der Motor haengt direkt am Knoten).
+        # Der Rechenkern braucht ihn fuer das 50-2-Fenster (Obergrenze) und die Empfindlich-
+        # keit der 51 (Schutzgebiet-Ende). Gleiche Regel wie bei der Leitung: der Knotenwert
+        # ueberschreibt einen Tab-Wert, ohne Knotenwert bleibt der Tab-Wert stehen.
+        # Die Stufenwerte (schutz_5051) haengen nicht davon ab, die Netzpruefung des
+        # Fensters laeuft weiter in netz_schutzrollen._motor.
+        _setze_ik(p, "Ik_2pol_min_kA", k.Ik_min_kA)
+        _setze_ik(p, "Ik_min_kA", k.Ik_min_kA)
     return p
 
 

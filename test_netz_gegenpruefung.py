@@ -159,6 +159,24 @@ def test_noe_und_ring():
     print("Erdungsnetz und Ring OK: nach den Vorschlägen alle Lagen grün.")
 
 
+def test_ring_mit_berechneten_ik():
+    """
+    Befund 01.12.2026: Mit berechneten Ik je Lage (Standard im Tab) passt die Kette nicht unter
+    den Netzbetreiber (E1 1,20 s). Tool und Gegenprüfung müssen das übereinstimmend melden.
+    """
+    n = _netz("industrie_10kV_ring.json")
+    rv = R.ringvorschlag(n, dt_soll=0.30, ik_ersetzen=True)
+    texte = " ".join(m.text for m in rv.meldungen)
+    assert "passt nicht unter den Schutz des Netzbetreibers" in texte and "1,70 s" in texte
+    H.uebernehmen(n, rv.parameter_je_element(), L.aus_ringvorschlag(rv), 0.30)
+    ergebnis = dict(G.pruefe_lagen(n))
+    rot = {name: sum(f.status != G.OK for f in gg.faelle) for name, gg in ergebnis.items()}
+    assert rot == {"K34 offen": 4, "L1 offen": 6, "L2 offen": 2}, rot
+    for gg in ergebnis.values():         # an K2 löst in jeder Lage der Netzbetreiber zuerst aus
+        assert _fall(gg, "K2", G.MAX3).status != G.OK
+    print("Ring mit berechneten Ik OK: Tool und Gegenprüfung melden übereinstimmend den Netzbetreiber.")
+
+
 # ── 6. Die Pruefung findet echte Fehler ──────────────────────────────────────
 def _p(n, eid, **neu):
     p = dict(n.elemente[eid].p)

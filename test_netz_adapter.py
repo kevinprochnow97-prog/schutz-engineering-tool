@@ -16,6 +16,7 @@ Prueft:
 import math
 from pathlib import Path
 
+import calc_motor
 import calc_trafo
 import konstanten_leitung
 import konstanten_motor
@@ -104,6 +105,33 @@ def test_knoten_ist_wahrheit():
     IN_OS = 20e6 / (math.sqrt(3) * 110e3)
     assert abs(_stufe(erg, "T1", "I>> OS").I_prim_A - (1.2 / 0.12) * IN_OS) < 0.1
     print("Knoten als Wahrheit OK: UN, Ik und Sternpunkt aus den Knoten, Fallback greift.")
+
+
+def test_motor_bekommt_ik_min():
+    """Befund 30.11.2026: Der Motor-Rechenkern bekam Ik min 2-pol. nicht aus dem Knoten."""
+    n = _ref()
+    erg = A.erzeuge_schutzstufen(n)
+    p = erg.p_voll["M1"]
+    assert (p["Ik_2pol_min_kA"], p["Ik_min_kA"]) == (6.8, 6.8)       # K3, Motorklemmen
+    # Stufenwerte gleich wie ohne Ik (altes Verhalten): schutz_5051 nutzt kein Ik
+    p_alt = {k: v for k, v in p.items() if k not in ("Ik_2pol_min_kA", "Ik_min_kA")}
+    e = n.elemente["M1"]
+    alt = [(s.stufe, s.I_prim_A, s.t_s, s.T_mult) for s in A._stufen_motor("M1", e, p_alt, n.knoten)]
+    neu = [(s.stufe, s.I_prim_A, s.t_s, s.T_mult) for s in erg.stufen_von("M1")]
+    assert alt == neu
+    # Rechenkern bewertet das 50-2-Fenster jetzt mit Netzdaten statt "Fehlt"
+    b = calc_motor.berechne_alle(p)["bemessung"]
+    assert b["f502_obere_prim"] == 6800.0 and b["hh_status"] == "OK"
+    assert calc_motor.berechne_alle(p_alt)["bemessung"]["hh_status"] == "Fehlt"
+    # Knoten ueberschreibt einen Tab-Wert
+    _p_aendern(n, "M1", Ik_2pol_min_kA=1.0, Ik_min_kA=1.0)
+    assert A.erzeuge_schutzstufen(n).p_voll["M1"]["Ik_2pol_min_kA"] == 6.8
+    # Ohne Knotenwert bleibt der Tab-Wert, ohne beides fehlt der Schluessel (Rechenkern: "Fehlt")
+    n.knoten_aendern("K3", Ik_min_kA=None)
+    assert A.erzeuge_schutzstufen(n).p_voll["M1"]["Ik_2pol_min_kA"] == 1.0
+    _p_aendern(n, "M1", Ik_2pol_min_kA=None, Ik_min_kA=None)
+    assert "Ik_2pol_min_kA" not in A.erzeuge_schutzstufen(n).p_voll["M1"]
+    print("Motor OK: Ik min 2-pol. aus dem Knoten, Stufenwerte unverändert.")
 
 
 # ── 3. Ring ──────────────────────────────────────────────────────────────────
@@ -244,6 +272,7 @@ def test_zufallsnetze():
 if __name__ == "__main__":
     test_referenznetz()
     test_knoten_ist_wahrheit()
+    test_motor_bekommt_ik_min()
     test_ring_messorte()
     test_unvollstaendig()
     test_leitung_betriebsart()

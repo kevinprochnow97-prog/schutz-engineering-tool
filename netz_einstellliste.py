@@ -38,7 +38,6 @@ Robustheit: Das Modul wirft nie. Fehlende Daten ergeben leere Felder und Meldung
 from __future__ import annotations
 
 import csv
-import re
 import io
 import math
 from dataclasses import dataclass, field
@@ -56,8 +55,8 @@ _EPS = 1e-9
 # Stufen, die nur fuer die ADRESSE des Ansprechwerts nachgeschlagen werden: Stufenname -> HERST-Schluessel.
 # netz_adapter.STROM_PARAMETER kennt nur die I>>-Stufen, weil der Stromvorschlag nur diese schreibt.
 # Die I>-Stufen gehoeren bewusst nicht dorthin (sie wuerden sonst vom Stromvorschlag mitgestaffelt).
-# Die Zuordnung stimmt mit den Adresspaaren in HERST ueberein (Ansprechwert, Zeit): Trafo OS 2014/2016,
-# US 2114/2116 (zweite Ueberstromfunktion, 7UT613 Hdb.), Leitung 2620/2621, Motor 1204/1205, 51: 1207/1208.
+# Die Zuordnung stimmt mit den Adresspaaren in HERST ueberein (Ansprechwert, Zeit): Trafo OS 2015/2016,
+# US 2115/2116 (zweite Ueberstromfunktion, I/InS, 7UT613 Hdb.), Leitung 2620/2621, Motor 1204/1205, 51: 1207/1208.
 # Alle Adressen am 17.11.2026 gegen die Handbuecher geprueft (docs/tool_vorgabe_einstellliste.md, Punkt 1).
 _STROM_ADRESSE_ZUSATZ = {
     "trafo":   {"I> OS": "f_I_Ph", "I> US": "f_I_Ph_US"},
@@ -222,38 +221,24 @@ def _adresse(typ: str, schluessel) -> str:
     return str(eintrag.get("adr", "")) if isinstance(eintrag, dict) else ""
 
 
-# 7UT613: Die Ansprechwerte I>> und I> haben je Sekundaer-Nennstrom eine eigene Adresse (1 A: Adr., 5 A:
-# Adr. + 1, Handbuch "bzw."). Zeiten und alle anderen Geraete haben keine solche Umschaltung.
-# Annahme (Tool-Vorgabe): Geraete-Nennstrom = Wandler-Sekundaerstrom CT_Sek.
-_ADR_ZAHL = re.compile(r"^Adr\.(\d+)(.*)$")
-
-
-def _sek_nennstrom(typ: str, stufe: str, p: dict):
-    """Sekundaerstrom des Wandlers am Messort der Stufe (nur Trafo), sonst None."""
-    if typ != "trafo":
-        return None
-    sek = p.get(f"CT_{'OS' if stufe.endswith('OS') else 'US'}_Sek")
-    return float(sek) if _zahl(sek) else None
-
-
-def _strom_adresse_nach_nennstrom(typ: str, adresse: str, sek) -> str:
-    """Trafo-Ansprechwert: 1 A -> Adresse, 5 A -> Adresse + 1, sonst beide Adressen (nichts raten)."""
-    m = _ADR_ZAHL.match(adresse) if typ == "trafo" else None
-    if not m:
-        return adresse
-    nr, rest = int(m.group(1)), m.group(2)
-    if _zahl(sek) and abs(sek - 1.0) < 1e-9:
-        return adresse
-    if _zahl(sek) and abs(sek - 5.0) < 1e-9:
-        return f"Adr.{nr + 1}{rest}"
-    return f"Adr.{nr} (1 A) / {nr + 1} (5 A){rest}"
+# 7UT613: Die Ueberstromfunktionen der Phasen sind im Tool einer SEITE des Trafos zugeordnet
+# (U/AMZ-Phase: Adr. 420 = Seite 1 / OS, U/AMZ-Phase 2: Adr. 430 = Seite 2 / US). Dann werden die
+# Ansprechwerte in I/InS eingestellt, bezogen auf den Seitennennstrom (Hdb. C53000-G1100-C160-3,
+# 2.4.1, Hinweis). Die Adresspaare 2011/2012, 2014/2015, 2111/2112, 2114/2115 sind "A" bzw. "I/InS",
+# nicht 1 A bzw. 5 A (Parametertabelle 2.4.2.2). HERST traegt seit 02.12.2026 die I/InS-Adressen,
+# der Wert dazu steht in der Spalte "x IN" (Faktor auf den Seitennennstrom aus S_N und U_N).
+# Korrektur 02.12.2026: Die Umschaltung nach CT_Sek (17.11.2026) war falsch und ist entfernt.
+TRAFO_EINHEIT = "Wert in I/InS = Spalte × IN (Funktion der Seite zugeordnet, 7UT613 Hdb. 2.4.1)"
+TRAFO_US = "Setzt U/AMZ-Phase 2 voraus (Adr. 130 = vorhanden, Adr. 430 = US-Seite, i. d. R. Seite 2)"
 
 
 def _hinweis(typ: str, stufe: str, adapter_hinweis: str = "") -> str:
     """Bedingung fuer die Adresse. Fuer die Leitung kommt der Hinweis aus dem Adapter
     (Not-UMZ nur bei Spannungsausfall, Entscheidung 17.11.2026)."""
     if typ == "trafo" and stufe.endswith("US"):
-        return "Setzt U/AMZ-Phase 2 voraus (projektiert, Adr. 430 = Seite US)"
+        return f"{TRAFO_US}. {TRAFO_EINHEIT}"
+    if typ == "trafo":
+        return TRAFO_EINHEIT
     if typ == "leitung" and adapter_hinweis:
         return adapter_hinweis
     return ""
@@ -266,10 +251,9 @@ def _erd_adressen(typ: str, s, p: dict) -> tuple:
     zeit = _adresse(typ, netz_adapter.ERD_ZEIT_PARAMETER.get(typ, {}).get(s.stufe)) or fest[1]
     hinweis = ""
     if typ == "trafo":
-        sek = p.get("CT_E_Sek")
-        if not (_zahl(sek) and abs(sek - 1.0) < 1e-9):
-            strom = ""
-            hinweis = "Adresse des Ansprechwerts nur für 1-A-Sternpunktwandler bekannt (Adr.2413/2411)"
+        # U/AMZ-Erde misst am 1-phasigen Sternpunktwandler: Einstellung in A sek. Dieselbe Adresse gilt
+        # fuer 1-A- und 5-A-Wandler, nur der Bereich ist anders (Hdb. 2.4.2.2, Adr. 2411/2413).
+        hinweis = "Wert in A sek. (gilt für 1-A- und 5-A-Sternpunktwandler)"
     if typ == "leitung" and s.richtung:
         hinweis = f"Richtung {s.richtung}"
     return strom, zeit, hinweis
@@ -346,11 +330,8 @@ def _erstelle(netz, adapter, aenderungen, liste, dt_soll) -> Einstellliste:
             I_sek_A=None if ue is None else s.I_prim_A / ue,
             faktor_IN=None if IN is None else s.I_prim_A / IN,
             t_s=s.t_s, T_mult=s.T_mult,
-            adresse_strom=_strom_adresse_nach_nennstrom(
-                e.typ,
-                _adresse(e.typ, {**netz_adapter.STROM_PARAMETER.get(e.typ, {}),
-                                 **_STROM_ADRESSE_ZUSATZ.get(e.typ, {})}.get(s.stufe)),
-                _sek_nennstrom(e.typ, s.stufe, p)),
+            adresse_strom=_adresse(e.typ, {**netz_adapter.STROM_PARAMETER.get(e.typ, {}),
+                                           **_STROM_ADRESSE_ZUSATZ.get(e.typ, {})}.get(s.stufe)),
             adresse_zeit=_adresse(e.typ, {**netz_adapter.ZEIT_PARAMETER.get(e.typ, {}),
                                           **_ZEIT_ADRESSE_ZUSATZ.get(e.typ, {})}.get(s.stufe)),
             I_neu_prim_A=I_neu,

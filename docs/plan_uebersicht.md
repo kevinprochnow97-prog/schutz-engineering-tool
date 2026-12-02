@@ -1,6 +1,6 @@
 # Plan und Stand: Netzweite Selektivitätsplanung
 
-Stand: 30.11.2026 | Zeitraum 05.11. bis 18.12.2026 | Branch `netz-selektivitaet`
+Stand: 02.12.2026 | Zeitraum 05.11. bis 18.12.2026 | Branch `netz-selektivitaet`
 
 ## Worum geht es?
 
@@ -34,7 +34,7 @@ Tool neue Werte vor und gibt am Ende eine Einstellliste aus.
 | 18 | Fehlerarten im Kurzschluss (Paket C) | Alle Anzeigen nennen die Fehlerart (Ik″ max 3-pol., Ik″ min 2-pol., Ik1″ 1-pol.). Prüfung nach DIN EN 60909-0, welche Fehlerart den größten Strom liefert, Übersicht „Welcher Strom wofür“ | ✅ fertig (30.11.2026), unabhängig im Leitersystem gegengerechnet |
 | 19 | Hauptschutz und Rollen (Paket A) | Hauptschutz je Betriebsmittel, Rolle jeder Stufe, Inventur aller Funktionen der Tabs, 50-2-Fenster des Motors mit Netzdaten | ✅ fertig (30.11.2026) |
 | 20 | Übersichtliche Ausgabetabelle je Gerät (Paket B) | Wie jedes Gerät im Netz eingestellt werden muss: Tab-Wert, Netz-Wert, Rolle, Grund. Tab-Wert und Grund werden bei der Übernahme gemerkt | ✅ fertig (30.11.2026) |
-| 21 | Unabhängige Gegenprüfung (Paket F) | pandapower rechnet für jeden Fehlerort den Strom durch jeden Wandler, Auslösefolge je Fehler, Motorbeitrag abklingend nach DIN EN 60909-0, Ring je Lage | ✅ fertig (30.11.2026), Staffel- und Ringvorschlag unabhängig bestätigt |
+| 21 | Unabhängige Gegenprüfung (Paket F) | pandapower rechnet für jeden Fehlerort den Strom durch jeden Wandler, Auslösefolge je Fehler, Motorbeitrag abklingend nach DIN EN 60909-0, Ring je Lage | ✅ fertig (30.11.2026), Staffelvorschlag unabhängig bestätigt, Ringvorschlag mit eingegebenen Ik. Mit berechneten Ik passt die Ring-Kette nicht unter E1 1,20 s, Tool und Gegenprüfung melden es übereinstimmend (Befund 01.12.2026) |
 | – | Drag & Drop, Richtungsstufen, mehrere Einspeisungen, Erdfehler im Ring | Bewusst nicht in diesem Zeitraum. Betreuer 25.11.2026: Netzausgestaltung nicht komplexer | ➖ später |
 
 ## Wie weit sind wir?
@@ -50,9 +50,11 @@ Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 ## Was noch offen ist, einfach gesagt
 
 **Beim Tool**
-- Die `.spec` für das Programmpaket ergänzen (Module `netz_formular`, `netz_parameter`,
-  `netz_einstellliste`, `netz_kurzschluss`, `netz_diagramm`, `netz_erdfehler`, `netz_schutzrollen`, `netz_herkunft`, neu `netz_gegenpruefung`) und den Build
-  einmal testen. Das neue Beispielnetz `beispielnetze/industrie_10kV_noe.json` mitnehmen.
+- Die `.spec` für das Programmpaket ergänzen und den Build einmal testen. Seit 01.12.2026 prüft
+  `python werkzeuge\pruefe_spec.py <Pfad zur .spec>` die `.spec` gegen das Repo (alle Module in
+  hiddenimports, alle drei Beispielnetze in datas, pandapower in excludes) und gibt die fertige
+  hiddenimports-Liste aus. pandapower muss ausgeschlossen werden, sonst packt PyInstaller es mit
+  ein, sobald es lokal installiert ist (Probe-Build 01.12.2026).
 - Einen ruhigen Durchlauf im Browser mit einem selbst gebauten Netz machen und notieren, was
   unklar oder umständlich ist.
 - Optional später: Beim Motoranlauf nicht nur warnen, sondern im Vorschlag gleich eine
@@ -69,12 +71,16 @@ Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 - Erdfehler: R0′/X0′ der Kabel aus dem Datenblatt, Z0 der Trafos, Ik1″ am Übergabepunkt und
   die Adressen der Erdstufen am Handbuch (Prüfpunkte in `tool_vorgabe_erdfehler.md`).
 
-**Für den Betreuer** (nur kurz informieren oder fragen)
+**Für den Betreuer** (Fragen am 01.12.2026 verschickt, Antwort am selben Tag)
 - Zur Info: Motoranlauf wird geprüft und gemeldet, nicht automatisch korrigiert.
 - Zur Info: Ringe nur ohne Richtungsstufen, K_T nur bei Ik max.
-- Frage: Wird die Trafo-US-Stufe real über „U/AMZ-Phase 2“ abgebildet?
-- Frage: Darf man annehmen, dass der Gerätenennstrom gleich dem Wandler-Sekundärstrom ist?
-- Frage: Gibt es ein reales oder veröffentlichtes Netz zum Testen?
+- ~~Trafo-US-Stufe über „U/AMZ-Phase 2“?~~ **Geklärt 02.12.2026 über das 7UT613-Handbuch**
+  (2.1.3, 2.1.4.3, 2.4.1). Dabei gefunden und korrigiert: Trafo-Ansprechwerte in I/InS
+  (Adr. 2012/2015, 2112/2115), nicht nach 1 A/5 A umgeschaltet (`tool_vorgabe_einstellliste.md`, Punkt 1).
+- ~~Gerätenennstrom = Wandler-Sekundärstrom?~~ **Max: für die Berechnungen in Ordnung.**
+- Testnetz: **Max hat mehrere Modelle**, einzelne Pfade herausnehmen und vergleichen. Offen: Format
+  und Daten, dazu die Frage, welche Geräte an den Kabelabgängen sitzen (Distanz/Differential oder
+  reine UMZ). Bei reinem UMZ bekommt die Leitung eine Geräteoption „UMZ (7SJ)“ (ca. 2 h).
 
 ## Wichtige Entscheidungen vom 17.11.2026
 
@@ -101,6 +107,17 @@ Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
 | NS-Toleranz | Bleibt fest bei 10 % (c 1,10 / 0,90), keine Auswahl in der Oberfläche |
 
 Die Herleitungen stehen in den `tool_vorgabe_*.md`-Dateien im selben Ordner.
+
+## Antworten des Betreuers und Befunde vom 01./02.12.2026
+
+| Thema | Ergebnis |
+|---|---|
+| Trafo-Hauptschutz | Max: Hauptschutz ist Idiff, so bildet es das Tool ab Paket A schon ab (87T ab 5 MVA). Die UMZ-Stufen der Seiten sind Reserveschutz (Hdb. 2.4.1) und werden im Netz gestaffelt |
+| US-Stufe im Gerät | Laut 7UT613-Handbuch die zweite Überstromfunktion: Adr. 130 projektieren, Adr. 430 der US-Seite zuordnen |
+| Einheit der Trafo-Stufen | Funktion einer Seite zugeordnet, Einstellung in I/InS (Adr. 2012, 2015, 2112, 2115). Korrektur der Umschaltung vom 17.11.2026 |
+| Wandler | Max: Gerätenennstrom = Wandler-Sekundärstrom für die Berechnungen in Ordnung. Wandler passen oft nicht genau zum Objektnennstrom, das deckt der I/InS-Bezug ab |
+| Testnetz | Max hat mehrere Modelle, Vergleich pfadweise |
+| Ring mit berechneten Ik | Beispielnetz mit E1 = 1,20 s nicht selektiv einstellbar, Tool und Gegenprüfung übereinstimmend (`tool_vorgabe_gegenpruefung.md`) |
 
 ## Entscheidungen vom 30.11.2026
 
