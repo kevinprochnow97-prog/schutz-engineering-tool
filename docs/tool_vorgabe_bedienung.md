@@ -93,6 +93,24 @@ Für die Adressen gilt weiter der Tab bzw. die Einstellliste. Wertebereiche sind
 - **Motor:** Feld „Anlauf im Gerät gesperrt“ im Parameter-Editor (Standard „nein“), wirkt nur auf die Anlaufprüfung von 50-1 des Motors.
 - **Neue Leitung:** Betriebsart Not-UMZ ist mit „Ein: immer aktiv“ vorbelegt, auch wenn der Leitungs-Tab „Ein: bei U-Ausfall“ liefert. Ein bewusst gesetztes „Aus“ bleibt. Grund: Die Staffelung im Strahlennetz braucht die immer aktive UMZ-Stufe. Wird später auf „bei U-Ausfall“ geändert, warnt die Staffelung und die Einstellliste nennt es in der Spalte „Hinweis“.
 
+## 3b. Ausgeschaltete Quellen (08.12.2026)
+
+**Befund:** Ein Notstromaggregat oder eine Reserveeinspeisung im Zustand „aus“ führte zum
+Topologiefehler „Mehrere Quellen“, weil `netz_topologie._pruefe_quellen` auch ausgeschaltete
+Quellen zählte. Damit ließ sich praktisch kein reales Industrienetz laden, denn Notstrom oder eine
+zweite Einspeisung gehören dort fast immer dazu.
+
+| Fall | Verhalten (Tool-Vorgabe) |
+|---|---|
+| Eine Quelle ein, weitere aus | Erlaubt. Hinweis je ausgeschalteter Quelle: kein Beitrag zum Kurzschlussstrom, keine Schutzstufen. Alle übrigen Module rechnen ohnehin nur mit Elementen im Zustand „ein“, deshalb ändert die ausgeschaltete Quelle keinen einzigen Wert (Test `test_ausgeschaltete_quelle_aendert_nichts`) |
+| Mehrere Quellen ein | Weiter Fehler (Betreuer 25.11.2026: eine Einspeisung). Die Meldung nennt nur die eingeschalteten Quellen und rät, die Betriebsfälle nacheinander zu prüfen |
+| Alle Quellen aus | Fehler „Alle Quellen sind ausgeschaltet“ |
+| Nur ein Generator ein (Inselbetrieb) | **Gesperrt** (Fehler). Generatoren sind weder in der Kurzschlussrechnung noch in der Staffelung abgebildet. Ohne Sperre würde mit den eingegebenen Ik des Netzbetriebs gestaffelt und die Einstellliste enthielte Werte, die im Inselbetrieb nicht stimmen |
+
+Betriebsfall über die Reserve: Reserveeinspeisung ein, Haupteinspeisung aus, dann erneut prüfen.
+Grenze: Der Parallelbetrieb einer Eigenerzeugung mit dem Netz (Beitrag zu Ik max, Rückspeisung)
+ist damit nicht abgebildet. Ik max kann dann zu klein sein.
+
 ## 4. Offene Prüfpunkte
 
 | Nr. | Was prüfen | Wo |

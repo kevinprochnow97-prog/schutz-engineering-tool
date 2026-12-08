@@ -24,6 +24,7 @@ Prueft:
 13. Parameter-Editor: Werte aus dem Modell, Speichern, Fehler behalten Eingaben, Wirkung in der
     Staffelung, Entwurf schliesst bei jeder Aenderung am Modell.
 14. Einstellliste: Schalter, Quelle Ist/Staffelvorschlag/Ringvorschlag, Tabelle, CSV-Export.
+15. Ausgeschaltete Quelle (Notstrom): Topologie gruen, Hinweis, alle Schalter ohne Ausnahme.
 """
 
 from pathlib import Path
@@ -937,6 +938,30 @@ def test_knoten_mit_begrenzung_anlegen():
     assert at.number_input(key="netz_k_ie").value is None             # Formular wieder leer
 
 
+# ── 15. Ausgeschaltete Quelle (08.12.2026) ───────────────────────────────────
+def test_ausgeschaltete_quelle():
+    import tab_netz
+    at = _beispiel()
+    n = at.session_state[tab_netz.SCHLUESSEL]
+    n.element_hinzufuegen("G1", "Notstrom", "generator", None, "K3", {}, zustand="aus")
+    at.run()
+    _keine_ausnahme(at)
+    for k in ("netz_ik_an", "netz_vorschlag_an", "netz_gp_an", "netz_erde_an", "netz_liste_an"):
+        if not any(t.key == k for t in at.toggle):         # Gegenpruefung nur mit pandapower
+            continue
+        at.toggle(key=k).set_value(True).run()
+        _keine_ausnahme(at)
+    assert not at.error, _texte(at.error)
+    assert "🟢 Topologie in Ordnung" in _texte(at.caption)
+    assert "G1 ist ausgeschaltet (z. B. Notstrom oder Reserve)" in _texte(at.caption)
+    # einschalten: zweite eingeschaltete Quelle ist (noch) ein Fehler, keine Ausnahme
+    n.element_aendern("G1", zustand="ein")
+    at.run()
+    _keine_ausnahme(at)
+    assert "Mehrere Quellen eingeschaltet (E1, G1)" in _texte(at.error)
+    print("Ausgeschaltete Quelle OK.")
+
+
 if __name__ == "__main__":
     test_leerstart()
     test_beispielnetz()
@@ -963,4 +988,5 @@ if __name__ == "__main__":
     test_parameter_editor_typen_und_entwurf()
     test_einstellliste_ist_und_vorschlag()
     test_einstellliste_ring()
+    test_ausgeschaltete_quelle()
     print("\nAlle Prüfungen bestanden.")

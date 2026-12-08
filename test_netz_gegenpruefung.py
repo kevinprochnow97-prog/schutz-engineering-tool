@@ -226,6 +226,13 @@ def test_robustheit(monkeypatch):
     n.element_hinzufuegen("G1", "Generator", "generator", None, "K3", {})
     g = G.pruefe(n)                                              # zweite Quelle: Topologie
     assert g.faelle == [] and any("Topologie" in m.text for m in g.meldungen)
+    n = _netz()                                                  # ausgeschaltete Quelle: wie ohne
+    n.element_hinzufuegen("G1", "Generator", "generator", None, "K3", {}, zustand="aus")
+    n.element_hinzufuegen("E2", "Reserve", "einspeisung", None, "K1", dict(n.elemente["E1"].p),
+                          zustand="aus")
+    a, b = G.pruefe(_netz()), G.pruefe(n)
+    assert [(f.ort, f.art, f.status) for f in a.faelle] == [(f.ort, f.art, f.status) for f in b.faelle]
+    assert a.faelle and not any("Generator" in m.text for m in b.meldungen)
     monkeypatch.setattr(G, "_pp", None)
     g = G.pruefe(_netz())
     assert not g.verfuegbar and "pip install pandapower" in g.meldungen[0].text

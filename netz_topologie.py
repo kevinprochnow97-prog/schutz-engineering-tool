@@ -24,10 +24,13 @@ Maschenzahl: m = Kanten - Knoten + Zusammenhangskomponenten (zyklomatische
 Zahl). Parallele Kanten zwischen denselben Knoten zaehlen als Masche.
 
 Umfang (Tool-Vorgabe, bewusst begrenzt auf den Stand des Zeitplans):
-  - genau eine Quelle (Einspeisung oder Generator)
+  - genau eine eingeschaltete Quelle (Einspeisung oder Generator), weitere
+    Quellen duerfen ausgeschaltet im Netz stehen (Notstrom, Reserve). Ein Generator
+    als einzige eingeschaltete Quelle (Inselbetrieb) ist gesperrt, weil er weder im
+    Kurzschluss noch in der Staffelung abgebildet ist
   - Strahlennetz: keine Masche
   - Ringnetz: genau eine Masche, offen betrieben mit genau einer Trennstelle
-  Geschlossener Ring, vermaschte Netze und mehrere Quellen werden erkannt
+  Geschlossener Ring, vermaschte Netze und mehrere eingeschaltete Quellen werden erkannt
   und als noch nicht unterstuetzt gemeldet.
 """
 
@@ -86,7 +89,7 @@ class TopologieErgebnis:
             return []
         e = self._elemente[element_id]
         if e.typ in QUELLTYPEN:
-            return [element_id]
+            return [element_id] if element_id == self.quelle else []   # ausgeschaltete Quelle
         if e.zustand != "ein":
             return []
         # Bei Kanten ist der versorgende Knoten der, ueber den das Element selbst zugefuehrt wird
@@ -208,22 +211,55 @@ def _gleich(a: float, b: float) -> bool:
 
 # ── Pruefschritte ────────────────────────────────────────────────────────────
 def _pruefe_quellen(elemente) -> tuple:
+    """
+    Genau eine EINGESCHALTETE Quelle ist erlaubt (Tool-Vorgabe). Ausgeschaltete Quellen
+    (Notstromaggregat, Reserveeinspeisung) duerfen im Netz stehen. Sie liefern keinen Strom
+    und keine Schutzstufen, alle Rechenmodule beachten nur Elemente im Zustand "ein".
+    Rueckgabe (Quelle, Meldungen). Die Quelle ist bei genau einer Quelle auch dann gesetzt,
+    wenn sie aus ist (Fehlermeldung), damit die Anzeige sie benennen kann.
+    """
     quellen = sorted(eid for eid, e in elemente.items() if e.typ in QUELLTYPEN)
+    ein = [q for q in quellen if elemente[q].zustand == "ein"]
+    aus = [q for q in quellen if elemente[q].zustand != "ein"]
     meld = []
     if not quellen:
         meld.append(Meldung(FEHLER, "Keine Einspeisung vorhanden. Das Netz braucht genau eine Quelle."))
         return None, meld
-    if len(quellen) > 1:
+    if len(ein) > 1:
         meld.append(Meldung(
             FEHLER,
-            f"Mehrere Quellen ({', '.join(quellen)}). Derzeit wird genau eine Quelle "
-            f"unterstützt (Tool-Vorgabe), mehrere Einspeisungen sind für später vorgesehen.",
-            tuple(quellen)))
+            f"Mehrere Quellen eingeschaltet ({', '.join(ein)}). Derzeit wird genau eine "
+            f"eingeschaltete Quelle unterstützt (Tool-Vorgabe). Für die Prüfung alle bis auf "
+            f"eine auf „aus“ setzen und die Betriebsfälle nacheinander prüfen. "
+            f"Parallelbetrieb mehrerer Quellen ist für später vorgesehen.",
+            tuple(ein)))
         return None, meld
-    q = quellen[0]
-    if elemente[q].zustand != "ein":
-        meld.append(Meldung(FEHLER, f"Die Quelle {q} ist ausgeschaltet.", (q,)))
-    return q, meld
+    if not ein:
+        if len(quellen) == 1:
+            meld.append(Meldung(FEHLER, f"Die Quelle {quellen[0]} ist ausgeschaltet.", (quellen[0],)))
+            return quellen[0], meld
+        meld.append(Meldung(
+            FEHLER, f"Alle Quellen sind ausgeschaltet ({', '.join(quellen)}). "
+                    f"Genau eine auf „ein“ setzen.", tuple(quellen)))
+        return None, meld
+    if elemente[ein[0]].typ == "generator":
+        # Inselbetrieb: Generatoren haben weder Kurzschlussmodell noch Schutzstufen. Ohne
+        # diese Sperre wuerde mit den Handwerten Ik des Netzbetriebs gestaffelt (falsche Werte).
+        meld.append(Meldung(
+            FEHLER,
+            f"Inselbetrieb über Generator {ein[0]} wird noch nicht unterstützt: Generatoren "
+            f"sind weder in der Kurzschlussrechnung noch in der Staffelung abgebildet. Eine "
+            f"Netzeinspeisung einschalten und {ein[0]} auf „aus“ setzen.",
+            (ein[0],)))
+        return ein[0], meld
+    for q in aus:
+        meld.append(Meldung(
+            HINWEIS,
+            f"{q} ist ausgeschaltet (z. B. Notstrom oder Reserve) und wird nicht gerechnet: "
+            f"kein Beitrag zum Kurzschlussstrom, keine Schutzstufen. Für den Betrieb über {q} "
+            f"diese Quelle ein- und {ein[0]} ausschalten und erneut prüfen.",
+            (q,)))
+    return ein[0], meld
 
 
 def _pruefe_spannungen(knoten, elemente) -> list:

@@ -11,7 +11,9 @@ Prueft:
    Ring, vermascht, zwei Trennstellen.
 4. Negativtests Quelle, Zusammenhang, Spannungen.
 5. Randfaelle: leeres Netz, ausgeschalteter Abgang, parallele Kabel.
-6. Zufallsnetze: 500 Netze, kein Absturz, Pfade bei gueltigem Ergebnis vollstaendig.
+6. Zufallsnetze: 1000 Netze, kein Absturz, Pfade bei gueltigem Ergebnis vollstaendig.
+7. Ausgeschaltete Quellen (Notstrom, Reserve) sind erlaubt, Inselbetrieb ueber Generator
+   ist gesperrt (08.12.2026).
 """
 
 from pathlib import Path
@@ -124,6 +126,11 @@ def test_negativ_quelle():
     n.element_aendern("E1", zustand="aus")
     erg = analysiere(n)
     _hat(erg, FEHLER, "ausgeschaltet")
+
+    n = _ref()                                            # zweite Quelle aus, dann E1 auch aus
+    n.element_hinzufuegen("G1", "Generator", "generator", None, "K2", zustand="aus")
+    n.element_aendern("E1", zustand="aus")
+    _hat(analysiere(n), FEHLER, "Alle Quellen sind ausgeschaltet")
     print("Negativtests Quelle OK.")
 
 
@@ -210,7 +217,8 @@ def test_randfaelle():
 # ── 6. Zufallsnetze (Robustheit) ─────────────────────────────────────────────
 def test_zufallsnetze():
     """
-    500 zufaellige Netze, auch unsinnige. Anforderungen:
+    1000 zufaellige Netze, auch unsinnige (seit 08.12.2026 1000 statt 500: Netze mit
+    Generator als einziger Quelle sind jetzt gesperrt, es bleiben weniger gueltige uebrig). Anforderungen:
     analysiere() wirft nie, und bei ok hat jedes eingeschaltete, versorgte
     Element einen Pfad, der bei der Quelle endet.
     """
@@ -218,7 +226,7 @@ def test_zufallsnetze():
     rnd = random.Random(20261109)          # fester Startwert, damit Fehler reproduzierbar sind
     typen = ["trafo", "leitung", "leitung", "kupplung", "motor", "einspeisung", "generator"]
     anzahl_ok = 0
-    for lauf in range(500):
+    for lauf in range(1000):
         n = Netz(netzform=rnd.choice(["strahl", "ring"]))
         kn = [f"K{i}" for i in range(rnd.randint(1, 7))]
         for k in kn:
@@ -248,7 +256,69 @@ def test_zufallsnetze():
                 pfad = erg.pfad_zur_quelle(eid)
                 assert pfad and pfad[-1] == erg.quelle, (lauf, eid, pfad)
     assert anzahl_ok > 20, f"Zu wenige gültige Zufallsnetze ({anzahl_ok}), Test aussagelos"
-    print(f"Zufallsnetze OK: 500 Netze ohne Absturz, {anzahl_ok} davon gültig und mit vollständigen Pfaden.")
+    print(f"Zufallsnetze OK: 1000 Netze ohne Absturz, {anzahl_ok} davon gültig und mit vollständigen Pfaden.")
+
+
+# ── 7. Ausgeschaltete Quellen (08.12.2026) ───────────────────────────────────
+def test_ausgeschaltete_quellen():
+    """
+    Notstromaggregat und Reserveeinspeisung stehen in echten Industrienetzen fast immer im
+    Modell. Ausgeschaltet duerfen sie die Analyse nicht blockieren. Ergebnis ohne sie muss
+    genau dem Referenznetz entsprechen (Pfade, Zufuehrung, Quelle), plus ein Hinweis.
+    """
+    basis = analysiere(_ref())
+    # a) Generator direkt am Knoten, b) Reserveeinspeisung am Uebergabepunkt
+    for eid, typ, knoten in (("G1", "generator", "K3"), ("E2", "einspeisung", "K1")):
+        n = _ref()
+        n.element_hinzufuegen(eid, eid, typ, None, knoten, zustand="aus")
+        erg = analysiere(n)
+        assert erg.ok, erg.meldungen
+        assert erg.quelle == "E1" and erg.zufuehrung == basis.zufuehrung
+        _hat(erg, HINWEIS, f"{eid} ist ausgeschaltet")
+        assert len(erg.meldungen) == 1
+        assert erg.pfad_zur_quelle("M1") == ["M1", "L1", "T1", "E1"]
+        assert erg.pfad_zur_quelle(eid) == []             # ausgeschaltete Quelle hat keinen Pfad
+        assert eid not in erg.abgaenge(knoten)
+
+    # c) Notstrom an eigener Schiene, ueber ein Kabel angebunden: Schiene bleibt versorgt
+    n = _ref()
+    n.knoten_hinzufuegen("KN", "Notstromschiene", 10.0, "isoliert")
+    n.element_hinzufuegen("LG", "Kabel Notstrom", "leitung", "K2", "KN")
+    n.element_hinzufuegen("G1", "Generator", "generator", None, "KN", zustand="aus")
+    erg = analysiere(n)
+    assert erg.ok and erg.unversorgt == () and erg.zufuehrung["KN"] == "LG"
+
+    # d) Ring mit ausgeschaltetem Generator: Ring bleibt erkannt
+    n = _ring("aus")
+    n.element_hinzufuegen("G1", "Generator", "generator", None, "K2", zustand="aus")
+    erg = analysiere(n)
+    assert erg.ok and erg.trennstelle == "KU1" and erg.quelle == "E1"
+
+    # e) Umschalten auf die Reserve: E2 ein, E1 aus, gleiche Struktur
+    n = _ref()
+    n.element_hinzufuegen("E2", "Reserve", "einspeisung", None, "K1", zustand="aus")
+    n.element_aendern("E2", zustand="ein")
+    n.element_aendern("E1", zustand="aus")
+    erg = analysiere(n)
+    assert erg.ok and erg.quelle == "E2" and erg.pfad_zur_quelle("M1")[-1] == "E2"
+    _hat(erg, HINWEIS, "E1 ist ausgeschaltet")
+
+    # f) Beide eingeschaltet: weiter Fehler, die Meldung nennt nur die eingeschalteten
+    n = _ref()
+    n.element_hinzufuegen("G1", "Generator", "generator", None, "K3")
+    n.element_hinzufuegen("E2", "Reserve", "einspeisung", None, "K1", zustand="aus")
+    erg = analysiere(n)
+    _hat(erg, FEHLER, "Mehrere Quellen eingeschaltet (E1, G1)")
+    assert "E2" not in _texte(erg, FEHLER)
+
+    # g) Inselbetrieb nur ueber Generator: gesperrt (keine Staffelung mit Netz-Ik)
+    n = _ref()
+    n.element_hinzufuegen("G1", "Generator", "generator", None, "K3")
+    n.element_aendern("E1", zustand="aus")
+    erg = analysiere(n)
+    _hat(erg, FEHLER, "Inselbetrieb über Generator G1")
+    assert erg.pfad_zur_quelle("M1") == []
+    print("Ausgeschaltete Quellen OK.")
 
 
 if __name__ == "__main__":
@@ -260,4 +330,5 @@ if __name__ == "__main__":
     test_negativ_spannung()
     test_randfaelle()
     test_zufallsnetze()
+    test_ausgeschaltete_quellen()
     print("\nAlle Prüfungen bestanden.")

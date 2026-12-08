@@ -35,7 +35,7 @@ Tool neue Werte vor und gibt am Ende eine Einstellliste aus.
 | 19 | Hauptschutz und Rollen (Paket A) | Hauptschutz je Betriebsmittel, Rolle jeder Stufe, Inventur aller Funktionen der Tabs, 50-2-Fenster des Motors mit Netzdaten | ✅ fertig (30.11.2026) |
 | 20 | Übersichtliche Ausgabetabelle je Gerät (Paket B) | Wie jedes Gerät im Netz eingestellt werden muss: Tab-Wert, Netz-Wert, Rolle, Grund. Tab-Wert und Grund werden bei der Übernahme gemerkt | ✅ fertig (30.11.2026) |
 | 21 | Unabhängige Gegenprüfung (Paket F) | pandapower rechnet für jeden Fehlerort den Strom durch jeden Wandler, Auslösefolge je Fehler, Motorbeitrag abklingend nach DIN EN 60909-0, Ring je Lage | ✅ fertig (30.11.2026), Staffelvorschlag unabhängig bestätigt, Ringvorschlag mit eingegebenen Ik. Mit berechneten Ik passt die Ring-Kette nicht unter E1 1,20 s, Tool und Gegenprüfung melden es übereinstimmend (Befund 01.12.2026) |
-| – | Drag & Drop, Richtungsstufen, mehrere Einspeisungen, Erdfehler im Ring | Bewusst nicht in diesem Zeitraum. Betreuer 25.11.2026: Netzausgestaltung nicht komplexer | ➖ später |
+| – | Drag & Drop, Richtungsstufen, mehrere eingeschaltete Einspeisungen (ausgeschaltete Notstrom- und Reservequellen gehen seit 08.12.2026), Erdfehler im Ring | Bewusst nicht in diesem Zeitraum. Betreuer 25.11.2026: Netzausgestaltung nicht komplexer | ➖ später |
 
 ## Wie weit sind wir?
 

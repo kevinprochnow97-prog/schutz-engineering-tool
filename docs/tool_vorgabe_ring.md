@@ -100,7 +100,8 @@ Einspeisungen.
 
 **Abgrenzung (Entscheidung 17.11.2026):** Das Tool staffelt Ringe mit einer Einspeisung, einer
 Masche und ungerichteten Stufen, Betrieb offen mit einer Trennstelle. Nicht abgebildet sind
-gegenläufige Ketten und Richtungsstufen, der geschlossene Ring, Vermaschung und mehrere Quellen. Bei
+gegenläufige Ketten und Richtungsstufen, der geschlossene Ring, Vermaschung und mehrere eingeschaltete Quellen (ausgeschaltete sind erlaubt, siehe
+`tool_vorgabe_bedienung.md`, Abschnitt 3b). Bei
 gegenläufigen Paaren nennt die Meldung die Paare und rät, die Trennstelle festzulegen oder Richtungs-
 stufen außerhalb des Tools zu planen. Die Beschränkung ist bewusst: Sie hält das Modell einfach
 (ein Parametersatz je Element), die Erweiterung wäre ein eigener Ausbauschritt (Abschnitt 5).

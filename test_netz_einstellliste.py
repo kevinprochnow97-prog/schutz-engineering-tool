@@ -12,6 +12,7 @@ Prueft:
  5. CSV: BOM, Semikolon, Dezimalkomma, gleiche Zeilenzahl, Kopfzeilen.
  6. DIGSI-Adressen nur aus HERST, nie geraten (auch die I>-Stufen).
  7. Fehlerfaelle: leeres Netz, unbekannte Stufe im Vorschlag, nie eine Ausnahme.
+ 8. Ausgeschaltete Quelle (Notstrom, Reserve) aendert keinen Wert der ganzen Kette.
 """
 
 import csv
@@ -252,6 +253,43 @@ def test_fehlerfaelle():
     print("Fehlerfälle OK: nie eine Ausnahme.")
 
 
+def _kette(n: Netz) -> dict:
+    """Ganze Rechenkette wie im Netz-Tab (Ik berechnet, Vorschlag, Erde, Uebersicht)."""
+    import netz_erdfehler
+    import netz_kurzschluss
+    import netz_schutzrollen
+    ks = netz_kurzschluss.berechne(n)
+    nr, _, _ = netz_kurzschluss.ergaenze_ik(n, ks)
+    ad = netz_adapter.erzeuge_schutzstufen(nr)
+    vor = netz_stromstaffel.gesamtvorschlag(nr, ad, dt_soll=0.30)
+    liste = E.erstelle(nr, ad, E.aus_gesamtvorschlag(vor), "Staffelvorschlag", dt_soll=0.30)
+    bl = E.uebersicht(nr, liste, ad, netz_schutzrollen.ermittle(nr, ad))
+    ev = netz_erdfehler.erdvorschlag(nr, ad, ks, dt_soll=0.30)
+    return {
+        "ik": {k: (v.Ik_max_kA, v.Ik_min_kA) for k, v in nr.knoten.items()},
+        "stufen": [repr(x) for x in ad.stufen],
+        "vorschlag": [m.text for m in vor.meldungen],
+        "csv": E.als_csv(liste),
+        "uebersicht": E.uebersicht_csv(bl, "x", "", "Staffelvorschlag"),
+        "erde": [m.text for m in ev.meldungen],
+    }
+
+
+def test_ausgeschaltete_quelle_aendert_nichts():
+    """
+    08.12.2026: Notstrom oder Reserveeinspeisung im Zustand "aus" darf die Analyse nicht
+    blockieren und keinen einzigen Wert veraendern (alle Module rechnen nur mit "ein").
+    """
+    for datei in (BEISPIEL, BEISPIEL.with_name("industrie_10kV_noe.json")):
+        basis = _kette(Netz.laden(datei))
+        for eid, typ, knoten in (("G1", "generator", "K3"), ("E2", "einspeisung", "K1")):
+            n = Netz.laden(datei)
+            p = dict(n.elemente["E1"].p) if typ == "einspeisung" else {}
+            n.element_hinzufuegen(eid, eid, typ, None, knoten, p, zustand="aus")
+            assert _kette(n) == basis, (datei.name, eid)
+    print("Ausgeschaltete Quelle OK: ganze Kette unverändert.")
+
+
 if __name__ == "__main__":
     test_ist_liste()
     test_sekundaer_und_faktor()
@@ -265,4 +303,5 @@ if __name__ == "__main__":
     test_hinweis_phase_2()
     test_hinweis_not_umz()
     test_fehlerfaelle()
+    test_ausgeschaltete_quelle_aendert_nichts()
     print("\nAlle Prüfungen bestanden.")
