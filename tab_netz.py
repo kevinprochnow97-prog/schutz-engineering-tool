@@ -50,6 +50,7 @@ import netz_diagramm
 import netz_einstellliste
 import netz_erdfehler
 import netz_formular
+import netz_freigabe
 import netz_gegenpruefung
 import netz_herkunft
 import netz_kurzschluss
@@ -832,7 +833,7 @@ def _staffelung(netz: Netz, adapter, ziel: Netz | None = None, ik_an: bool = Fal
     _anlauf(netz, adapter)
     _gegenpruefung(netz, ziel, adapter, float(dt_soll), vor, rv, ik_an)
     ev = _erdfehler(netz, adapter, ziel, float(dt_soll))
-    _einstellliste(netz, adapter, float(dt_soll), vor, rv, ev)
+    _einstellliste(netz, adapter, float(dt_soll), vor, rv, ev, ziel, ik_an)
 
 
 # ── 6a. Staffeldiagramm ──────────────────────────────────────────────────────
@@ -1335,54 +1336,65 @@ def _anlauf(netz: Netz, adapter) -> None:
 
 
 # ── 8. Einstellliste ─────────────────────────────────────────────────────────
-def _einstellliste(netz: Netz, adapter, dt_soll: float, vor, rv, ev=None) -> None:
+def _einstellliste(netz: Netz, adapter, dt_soll: float, vor, rv, ev=None, ziel: Netz | None = None,
+                   ik_an: bool = False) -> None:
     """
     Alle Schutzstufen als Liste mit CSV-Export. Die Liste rechnet nichts selbst: Stufen kommen
     aus dem Adapter, neue Werte aus dem gewaehlten Vorschlag (vor: Staffelvorschlag, rv: Ringvorschlag,
     jeweils None, wenn dessen Schalter aus ist). Nur berechnet, wenn der Schalter an ist.
+    Freigabe (08.12.2026): Die Werte der Liste werden mit allen Pruefungen des Tools nachgeprueft
+    (netz_freigabe). Das Urteil steht ueber der Tabelle und im Kopf beider CSV.
     """
+    ziel = netz if ziel is None else ziel
     grphead("Einstellliste (Export)")
     if not st.toggle("Einstellliste anzeigen und als CSV exportieren", key="netz_liste_an",
-                     help="Übersicht je Gerät: wie jedes Gerät im Netz eingestellt wird, mit Rolle "
-                          "und dem Vergleich zur Vorgabe des Betriebsmittel-Tabs. Alle Spalten: je "
-                          "Schutzstufe Messort, Wandler, Ansprechwert primär und sekundär, Zeit und "
+                     help="Übersicht je Gerät: wie jedes Gerät im Netz eingestellt wird, mit Rolle, "
+                          "dem Vergleich zur Vorgabe des Betriebsmittel-Tabs und der Prüfung dieser "
+                          "Werte (Ampel je Stufe, Freigabe oben). Alle Spalten: je Schutzstufe "
+                          "Messort, Wandler, Ansprechwert primär und sekundär, Zeit und "
                           "DIGSI-Adresse. Herleitung: docs/tool_vorgabe_einstellliste.md."):
         return
-    quellen = {"Einstellwerte im Netz (Ist)": ("", {})}
+    # Name -> (Vorschlagsname, Aenderungen fuer die Liste, Parametersaetze fuer die Pruefung)
+    quellen = {"Einstellwerte im Netz (Ist)": ("", {}, ())}
     if vor is not None and vor.zeit is not None and vor.zeit.pruefung is not None:
-        quellen["Staffelvorschlag"] = ("Staffelvorschlag", netz_einstellliste.aus_gesamtvorschlag(vor))
+        quellen["Staffelvorschlag"] = ("Staffelvorschlag", netz_einstellliste.aus_gesamtvorschlag(vor),
+                                       (vor.parameter_je_element(),))
     if rv is not None and rv.werte:
-        quellen["Ringvorschlag"] = ("Ringvorschlag", netz_einstellliste.aus_ringvorschlag(rv))
+        quellen["Ringvorschlag"] = ("Ringvorschlag", netz_einstellliste.aus_ringvorschlag(rv),
+                                    (rv.parameter_je_element(),))
     if ev is not None and ev.geaendert:
         erd = netz_einstellliste.aus_erdvorschlag(ev)
-        quellen["Erdvorschlag"] = ("Erdvorschlag", erd)
+        quellen["Erdvorschlag"] = ("Erdvorschlag", erd, (ev.parameter_je_element(),))
         if "Staffelvorschlag" in quellen:
-            quellen["Staffel- und Erdvorschlag"] = ("Staffel- und Erdvorschlag",
-                                                    {**quellen["Staffelvorschlag"][1], **erd})
+            quellen["Staffel- und Erdvorschlag"] = (
+                "Staffel- und Erdvorschlag", {**quellen["Staffelvorschlag"][1], **erd},
+                (vor.parameter_je_element(), ev.parameter_je_element()))
     if st.session_state.get("netz_liste_quelle") not in quellen:    # Vorschlag-Schalter wurde ausgeschaltet
         st.session_state["netz_liste_quelle"] = next(iter(quellen))
     wahl = st.radio("Inhalt der Liste", list(quellen), horizontal=True, key="netz_liste_quelle")
     if len(quellen) == 1:
         st.caption("Für eine Liste mit den neuen Werten oben den Staffelvorschlag (im Ring auch den "
                    "Ringvorschlag) einschalten.")
-    name, aenderungen = quellen[wahl]
+    name, aenderungen, saetze = quellen[wahl]
     liste = netz_einstellliste.erstelle(netz, adapter, aenderungen or None, quelle_vorschlag=name,
                                         dt_soll=dt_soll)
     _meldungen(liste.meldungen)
     if not liste.zeilen:
         return
+    fg = _freigabe(netz, ziel, adapter, dt_soll, saetze, ik_an)
     ansicht = st.radio("Ansicht", [ANSICHT_GERAET, ANSICHT_ALLE], horizontal=True,
                        key="netz_liste_ansicht")
     if ansicht == ANSICHT_GERAET:
-        _uebersicht_je_geraet(netz, adapter, liste, name)
+        _uebersicht_je_geraet(netz, adapter, liste, name, fg)
         return
     st.dataframe(pd.DataFrame(netz_einstellliste.als_tabelle(liste)), width="stretch", hide_index=True)
     st.caption("Von der Quelle zur Last. Sekundärwert = Primärwert / Wandlerübersetzung des Messorts. "
                "Adressen stehen nur dort, wo das Tool sie aus dem Betriebsmittel-Tab kennt, leere "
                "Felder werden nicht geraten. Die Liste ändert das Netz nicht, übernommen wird über die "
-               "Schaltflächen bei den Vorschlägen.")
+               "Schaltflächen bei den Vorschlägen. Die Prüfung je Stufe steht in der Übersicht je Gerät.")
     st.download_button("💾 Einstellliste als CSV", key="netz_liste_csv", mime="text/csv",
-                       data=netz_einstellliste.als_csv(liste, stand=date.today().strftime("%d.%m.%Y")),
+                       data=netz_einstellliste.als_csv(liste, stand=date.today().strftime("%d.%m.%Y"),
+                                                       freigabe=fg.kopfzeile()),
                        file_name="einstellliste.csv")
 
 
@@ -1390,13 +1402,33 @@ ANSICHT_GERAET = "Übersicht je Gerät"
 ANSICHT_ALLE = "Alle Spalten"
 
 
-def _uebersicht_je_geraet(netz: Netz, adapter, liste, quelle: str) -> None:
+def _freigabe(netz: Netz, ziel: Netz, adapter, dt_soll: float, saetze: tuple, ik_an: bool):
+    """
+    Werte der Liste nachpruefen und das Urteil anzeigen. Strahl: Rechennetz (Ik wie in der
+    Staffelung). Ring: Modell, Lagen wie im Ring-Abschnitt (gleiche Ik-Quelle).
+    """
+    ring = adapter.topologie is not None and adapter.topologie.netzform_erkannt == "ring"
+    basis = netz_freigabe.netz_mit_werten(ziel if ring else netz, *saetze)
+    fg = netz_freigabe.pruefe(basis, dt_soll, ik_ergaenzen=ik_an,
+                              ik_ersetzen=ring and _ring_ik_ersetzen())
+    text = fg.kopfzeile()
+    if fg.status == netz_selektivitaet.OK:
+        st.success(text, icon="🟢")
+    elif fg.status == netz_selektivitaet.GELB:
+        st.warning(text, icon="🟡")
+    else:
+        st.error(text, icon="🔴")
+    return fg
+
+
+def _uebersicht_je_geraet(netz: Netz, adapter, liste, quelle: str, fg=None) -> None:
     """
     So wird jedes Geraet eingestellt (Paket B): je Geraet Hauptschutz und gestaffelte Stufen,
     Vergleich mit der Tab-Vorgabe und Grund. Daten aus netz_einstellliste.uebersicht.
+    Mit fg (netz_freigabe) zusaetzlich die Ampel je Stufe und je Geraet.
     """
     bloecke = netz_einstellliste.uebersicht(netz, liste, adapter,
-                                            netz_schutzrollen.ermittle(netz, adapter))
+                                            netz_schutzrollen.ermittle(netz, adapter), fg)
     if not bloecke:
         st.caption("Keine Übersicht möglich.")
         return
@@ -1405,11 +1437,14 @@ def _uebersicht_je_geraet(netz: Netz, adapter, liste, quelle: str) -> None:
     st.caption("Je Gerät die gestaffelten Stufen mit dem Wert, der im Netz gilt. „Tab → Netz“ "
                "vergleicht mit dem Wert, den der Betriebsmittel-Tab mit denselben Netzdaten liefert. "
                "Gelb: für die Selektivität geändert, mit Grund. Der Tab-Wert wird beim Übernehmen "
-               "eines Vorschlags gemerkt und mit dem Netz gespeichert. Alle anderen Funktionen "
+               "eines Vorschlags gemerkt und mit dem Netz gespeichert. „Prüfung“: Zeitabstand, "
+               "Stromstaffel, Empfindlichkeit, Motoranlauf und Erdstaffelung mit genau diesen "
+               "Werten, Befund beim Gerät, das angepasst werden muss. Alle anderen Funktionen "
                "(Differentialschutz, Überlast, ...) bleiben wie im Tab.")
     st.download_button("💾 Übersicht je Gerät als CSV", key="netz_uebersicht_csv", mime="text/csv",
                        data=netz_einstellliste.uebersicht_csv(
-                           bloecke, netz.name, date.today().strftime("%d.%m.%Y"), quelle),
+                           bloecke, netz.name, date.today().strftime("%d.%m.%Y"), quelle,
+                           fg.kopfzeile() if fg is not None else ""),
                        file_name="einstellung_je_geraet.csv")
 
 

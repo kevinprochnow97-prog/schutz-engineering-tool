@@ -25,6 +25,7 @@ Prueft:
     Staffelung, Entwurf schliesst bei jeder Aenderung am Modell.
 14. Einstellliste: Schalter, Quelle Ist/Staffelvorschlag/Ringvorschlag, Tabelle, CSV-Export.
 15. Ausgeschaltete Quelle (Notstrom): Topologie gruen, Hinweis, alle Schalter ohne Ausnahme.
+16. Freigabe der Einstellliste: Urteil ueber der Tabelle, Spalte Pruefung, folgt der Quelle.
 """
 
 from pathlib import Path
@@ -951,7 +952,8 @@ def test_ausgeschaltete_quelle():
             continue
         at.toggle(key=k).set_value(True).run()
         _keine_ausnahme(at)
-    assert not at.error, _texte(at.error)
+    fehler = [e for e in at.error if not e.value.startswith("Nicht freigegeben")]   # Urteil der Liste ist gewollt
+    assert not fehler, _texte(fehler)
     assert "🟢 Topologie in Ordnung" in _texte(at.caption)
     assert "G1 ist ausgeschaltet (z. B. Notstrom oder Reserve)" in _texte(at.caption)
     # einschalten: zweite eingeschaltete Quelle ist (noch) ein Fehler, keine Ausnahme
@@ -960,6 +962,35 @@ def test_ausgeschaltete_quelle():
     _keine_ausnahme(at)
     assert "Mehrere Quellen eingeschaltet (E1, G1)" in _texte(at.error)
     print("Ausgeschaltete Quelle OK.")
+
+
+# ── 16. Freigabe der Einstellliste (08.12.2026) ──────────────────────────────
+def test_einstellliste_freigabe():
+    at = _beispiel()
+    at.toggle(key="netz_liste_an").set_value(True).run()
+    _keine_ausnahme(at)
+    assert any(e.value.startswith("Nicht freigegeben: 5 Geräte") for e in at.error)
+    html = [m.value for m in at.markdown if "ue-tab" in str(m.value)]
+    assert html and "<th>Prüfung</th>" in html[0] and "🔴" in html[0]
+    at.toggle(key="netz_vorschlag_an").set_value(True).run()
+    at.radio(key="netz_liste_quelle").set_value("Staffelvorschlag").run()
+    _keine_ausnahme(at)
+    assert any(e.value.startswith("Nicht freigegeben: 2 Geräte mit rotem Befund (L1, M1)")
+               for e in at.error)
+    # Alle Spalten: Urteil bleibt sichtbar
+    at.radio(key="netz_liste_ansicht").set_value("Alle Spalten").run()
+    _keine_ausnahme(at)
+    assert any(e.value.startswith("Nicht freigegeben") for e in at.error)
+    # Ohne Motor: freigegeben mit Hinweisen (gelb)
+    at = _beispiel()
+    at.session_state[__import__("tab_netz").SCHLUESSEL].element_entfernen("M1")
+    at.toggle(key="netz_vorschlag_an").set_value(True).run()
+    at.toggle(key="netz_liste_an").set_value(True).run()
+    at.radio(key="netz_liste_quelle").set_value("Staffelvorschlag").run()
+    _keine_ausnahme(at)
+    assert any(w.value.startswith("Freigegeben mit Hinweisen") for w in at.warning)
+    assert not any("freigegeben" in e.value for e in at.error)
+    print("Freigabe der Einstellliste OK.")
 
 
 if __name__ == "__main__":
@@ -989,4 +1020,5 @@ if __name__ == "__main__":
     test_einstellliste_ist_und_vorschlag()
     test_einstellliste_ring()
     test_ausgeschaltete_quelle()
+    test_einstellliste_freigabe()
     print("\nAlle Prüfungen bestanden.")

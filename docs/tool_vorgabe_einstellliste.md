@@ -111,3 +111,44 @@ Dezimalkomma, BOM), eine Zeile je Stufe mit den Gerätedaten.
 **Tests:** `test_netz_herkunft.py` (Kern: nach jeder Übernahme liefert `tab_netz` exakt die Stufen
 von vorher, für Staffel-, Ring- und Erdvorschlag; jede Abweichung hat einen Grund), UI:
 `test_tab_netz.py::test_uebersicht_je_geraet`.
+
+## 7. Prüfstatus und Freigabe der Ausgabetabelle (08.12.2026)
+
+**Anlass:** Die Übersicht je Gerät zeigte die Werte auch dann ohne jeden Hinweis, wenn das Netz mit
+genau diesen Werten nicht selektiv ist (Kette passt nicht unter den Netzbetreiber, Motoranlauf löst
+eine Stufe aus, Erdstufen nicht gestaffelt). Ein Gerät ohne Daten fehlte stumm. Wer nach der
+Tabelle parametriert, muss beides sehen.
+
+**Umsetzung (`netz_freigabe.py`, ohne Streamlit):** Die Werte der gewählten Quelle (Ist,
+Staffel-, Ring-, Erdvorschlag oder Staffel- und Erdvorschlag) werden in eine Kopie des Netzes
+geschrieben (`netz_mit_werten`, derselbe Weg wie der Knopf „Vorschlag übernehmen“) und mit den
+vorhandenen Prüfungen des Tools nachgeprüft. Es wird nichts neu gerechnet, nur zusammengeführt:
+
+| Prüfung | Quelle | Befund geht an |
+|---|---|---|
+| Zeit (Phasen) | `netz_selektivitaet.pruefe_selektivitaet` je Paar | Gerät oben. Ist oben der Netzbetreiber (nicht verstellbar): Gerät unten |
+| Stromstaffel, Empfindlichkeit, Anlauf | `netz_stromstaffel.pruefe_strom` | Gerät, dessen Stufe die Bedingung verletzt |
+| Erde (Strahlennetz) | `netz_erdfehler.pruefe_erdfehler`, Paare und Empfindlichkeit | wie Zeit bzw. Schutzort |
+| Ring | `netz_ring.pruefe_ringlagen`, jede Trennstellenlage | wie oben, mit Trennstelle. Gleicher Befund in allen Lagen steht einmal ohne Lage |
+| Daten | eingeschaltetes, versorgtes Betriebsmittel ohne Schutzstufen | rot, eigener Block „keine Schutzstufen“ |
+
+**Urteil (Tool-Vorgabe):** ein roter Befund (Prüfen!) → „Nicht freigegeben“, nur gelbe → „Freigegeben
+mit Hinweisen“, keine → „Alle Prüfungen bestanden“. Das Urteil steht über der Tabelle (rot, gelb
+oder grün) und als Zeile „Freigabe“ im Kopf beider CSV. Die Übersicht bekommt eine Ampel je
+Gerät und die Spalte „Prüfung“ (Ampel und Befund je Stufe), die CSV die Spalten „Prüfung“ und
+„Befund“. Befunde ohne passende Stufe stehen in einer Zeile „Gerät gesamt“.
+
+**Konsistenz:** Mit dem Staffelvorschlag ergibt die Nachprüfung für jedes Paar dieselbe Ampel wie
+die Gegenprüfung des Vorschlags selbst (Test `test_konsistenz_mit_vorschlag`).
+
+**Grenzen:**
+- Die pandapower-Gegenprüfung gehört nicht zum Urteil (optional, nicht in der exe). Sie bleibt ein
+  eigener Abschnitt.
+- Gelb „I>> nicht stromgestaffelt, nur über die Zeit selektiv“ ist bei kurzen Kabeln normal und
+  verhindert die Freigabe nicht.
+- Stand 08.12.2026 sind alle drei Beispielnetze „nicht freigegeben“, und zwar wegen des
+  Motoranlaufs (M1 Ip, M1 50-1, L1 Iph> unter 1,2 × Anlaufstrom), im Ring mit berechneten Ik
+  zusätzlich wegen des Netzbetreibers. Das ist der offene Punkt Motoranlauf (Checkliste 4e), kein
+  Fehler der Freigabe.
+
+**Tests:** `test_netz_freigabe.py`, UI: `test_tab_netz.py::test_einstellliste_freigabe`.

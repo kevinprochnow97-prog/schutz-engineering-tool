@@ -11,6 +11,12 @@ Einstieg:
   aus_erdvorschlag(vorschlag)    -> aenderungen   (netz_erdfehler.erdvorschlag)
   als_tabelle(liste) -> Liste von Dicts (Anzeige)
   als_csv(liste)     -> Text (Export fuer Excel)
+  uebersicht(netz, liste, ..., freigabe) -> GeraetBlock je Geraet (mit Pruefstatus)
+  uebersicht_csv / als_html                -> Export bzw. Anzeige der Uebersicht
+
+Pruefstatus (08.12.2026): Mit freigabe (netz_freigabe.pruefe) bekommt jede Zeile und jeder
+Geraeteblock die Ampel der Pruefungen mit genau diesen Werten, der Kopf der CSV das Urteil
+(nicht freigegeben, solange rot). Geraete ohne Schutzstufen erscheinen als eigener Block.
 
 Die Liste ist das Ergebnis der Selektivitaetsplanung in der Form, in der es weitergegeben
 wird: je Schutzstufe eine Zeile mit Messort, Wandler, Ansprechwert primaer und sekundaer,
@@ -47,7 +53,7 @@ import konstanten_motor
 import konstanten_trafo
 import netz_adapter
 from netz_topologie import FEHLER, Meldung
-from utils import de
+from utils import AMPEL_EMOJI, de
 
 _HERST = {"trafo": konstanten_trafo, "leitung": konstanten_leitung, "motor": konstanten_motor}
 _EPS = 1e-9
@@ -387,14 +393,17 @@ def als_tabelle(liste: Einstellliste, mit_vorschlag: bool | None = None) -> list
     return out
 
 
-def als_csv(liste: Einstellliste, stand: str = "") -> str:
+def als_csv(liste: Einstellliste, stand: str = "", freigabe: str = "") -> str:
     """
     CSV fuer Excel: Semikolon, Dezimalkomma, BOM. Kopfzeilen mit Netzname und Hinweis,
     dann die Tabelle immer mit den Spalten des Vorschlags (leer, wenn keiner gerechnet ist).
+    freigabe: Urteil fuer den Kopf (netz_freigabe.Freigabe.kopfzeile), optional.
     """
     puffer = io.StringIO()
     w = csv.writer(puffer, delimiter=";", lineterminator="\r\n")
     w.writerow(["Einstellliste Schutzstufen", liste.netzname])
+    if freigabe:
+        w.writerow(["Freigabe", freigabe])
     if stand:
         w.writerow(["Stand", stand])
     w.writerow(["Vorschlag", liste.quelle_vorschlag or "keiner, nur Einstellwerte im Netz"])
@@ -434,6 +443,8 @@ class UebersichtZeile:
     adresse: str = ""
     hinweis: str = ""
     werte: int = 0              # Anzahl abweichender Werte (Ansprechwert und/oder Zeit: 0, 1 oder 2)
+    pruefung: str = ""          # Ampel der Pruefung dieser Stufe (OK / Hinweis / Prüfen!), "" = ohne
+    befund: str = ""            # Befund dieser Stufe als Text
 
 
 @dataclass(frozen=True)
@@ -444,6 +455,8 @@ class GeraetBlock:
     geraet: str
     hauptschutz: str
     zeilen: tuple = ()
+    pruefung: str = ""          # schlechteste Ampel des Geraets, "" = ohne Pruefung, "–" = nicht geprueft
+    befund: str = ""            # Befunde, die keiner Stufe der Tabelle zugeordnet sind
 
     @property
     def abweichungen(self) -> int:
@@ -486,15 +499,48 @@ def _grund_aus_merkfeldern(e, stufe: str, strom_anders: bool, zeit_anders: bool)
     return "im Netz geändert"
 
 
-def uebersicht(netz, liste: Einstellliste, adapter=None, rollen=None) -> list:
+def uebersicht(netz, liste: Einstellliste, adapter=None, rollen=None, freigabe=None) -> list:
     """
     GeraetBlock je Element in der Reihenfolge der Einstellliste (von der Quelle zur Last).
     liste: Ergebnis von erstelle (mit oder ohne Vorschlag). Wirft nie, im Fehlerfall [].
+    freigabe: netz_freigabe.Freigabe zu GENAU den Werten der Liste (optional).
     """
     try:
-        return _uebersicht(netz, liste, adapter, rollen)
+        bloecke = _uebersicht(netz, liste, adapter, rollen)
     except Exception:
         return []
+    if freigabe is None:
+        return bloecke
+    try:
+        return _mit_pruefung(netz, bloecke, freigabe)
+    except Exception:
+        return bloecke
+
+
+def _mit_pruefung(netz, bloecke: list, fg) -> list:
+    """Ampel je Zeile und Block. Befunde ohne passende Zeile gehen in den Block."""
+    from dataclasses import replace
+    out, vorhanden = [], set()
+    for b in bloecke:
+        vorhanden.add(b.element)
+        stufen = {z.stufe for z in b.zeilen}
+        zeilen = []
+        for z in b.zeilen:
+            st = fg.status_von(b.element, z.stufe)
+            zeilen.append(replace(z, pruefung=st or "", befund=fg.text_von(b.element, z.stufe)))
+        rest = [x for x in fg.befunde_von(b.element) if x.stufe not in stufen]
+        befund = " · ".join(dict.fromkeys(
+            fg.text_von(b.element, st) for st in dict.fromkeys(x.stufe for x in rest)))
+        st = fg.status_von(b.element)
+        out.append(replace(b, zeilen=tuple(zeilen), pruefung=st or "–", befund=befund))
+    # Geraete ohne Zeilen (keine Schutzstufen) als eigener Block, sonst fehlen sie stumm
+    for eid in dict.fromkeys(x.element for x in fg.befunde):
+        if not eid or eid in vorhanden or eid not in netz.elemente:
+            continue
+        e = netz.elemente[eid]
+        out.append(GeraetBlock(eid, e.name, e.typ, "", "–", (), fg.status_von(eid) or "–",
+                               fg.text_von(eid)))
+    return out
 
 
 def _uebersicht(netz, liste, adapter, rollen) -> list:
@@ -580,10 +626,18 @@ def zusammenfassung(bloecke: list) -> str:
 
 
 _SPALTEN = ("Stufe", "Rolle", "Ansprechwert", "Zeit", "Tab → Netz", "Grund", "Adresse")
+_SPALTE_PRUEFUNG = "Prüfung"
+
+
+def _ampel(status: str) -> str:
+    return AMPEL_EMOJI.get(status, "▫️") if status else ""
 
 
 def als_html(bloecke: list) -> str:
-    """HTML-Tabelle mit einer Kopfzeile je Geraet (fuer st.markdown). Nur Text, kein Streamlit."""
+    """
+    HTML-Tabelle mit einer Kopfzeile je Geraet (fuer st.markdown). Nur Text, kein Streamlit.
+    Mit Pruefstatus (Bloecke aus uebersicht mit freigabe) kommt die Spalte "Prüfung" dazu.
+    """
     from html import escape as x
     css = ("<style>"
            ".ue-tab{width:100%;border-collapse:collapse;font-size:0.86rem;margin:0.3rem 0 0.6rem}"
@@ -593,19 +647,28 @@ def als_html(bloecke: list) -> str:
            ".ue-tab tr.ue-kopf td{background:#1f3b5c;color:#fff;font-weight:600;padding:6px 8px}"
            ".ue-tab tr.ue-kopf span{font-weight:400;opacity:.85}"
            ".ue-tab tr.ue-ab td{background:#fff6d6}"
+           ".ue-tab tr.ue-befund td{background:#fdecec;font-size:0.82rem}"
            ".ue-tab .ue-klein{display:block;font-size:0.78rem;opacity:.75}"
            ".ue-tab tr:not(.ue-kopf) td:nth-child(1),.ue-tab tr:not(.ue-kopf) td:nth-child(3),"
            ".ue-tab tr:not(.ue-kopf) td:nth-child(4){white-space:nowrap}"
            "</style>")
+    mit = any(b.pruefung for b in bloecke)
+    spalten = _SPALTEN + ((_SPALTE_PRUEFUNG,) if mit else ())
     zeilen = ["<table class='ue-tab'><thead><tr>"
-              + "".join(f"<th>{x(s)}</th>" for s in _SPALTEN) + "</tr></thead><tbody>"]
+              + "".join(f"<th>{x(s)}</th>" for s in spalten) + "</tr></thead><tbody>"]
     for b in bloecke:
         ab = (f" · ✏️ {b.abweichungen} {'Wert weicht' if b.abweichungen == 1 else 'Werte weichen'}"
               f" vom Tab ab") if b.abweichungen else " · wie Tab"
         geraet = f" · {x(b.geraet)}" if b.geraet else ""
-        zeilen.append(f"<tr class='ue-kopf'><td colspan='{len(_SPALTEN)}'>{x(b.element)} "
+        if not b.zeilen:
+            ab = " · keine Schutzstufen"
+        ampel = f"{_ampel(b.pruefung)} " if mit else ""
+        zeilen.append(f"<tr class='ue-kopf'><td colspan='{len(spalten)}'>{ampel}{x(b.element)} "
                       f"<span>{x(b.bezeichnung)}{geraet} · Hauptschutz: {x(b.hauptschutz)}"
                       f"{x(ab)}</span></td></tr>")
+        if b.befund:
+            zeilen.append(f"<tr class='ue-befund'><td colspan='{len(spalten)}'>"
+                          f"{_ampel(b.pruefung)} {x(b.befund)}</td></tr>")
         for z in b.zeilen:
             klasse = " class='ue-ab'" if z.abweichung else ""
             stufe = x(z.stufe) + (" <span class='ue-klein'>Erde</span>" if z.art == "Erde" else "")
@@ -614,18 +677,30 @@ def als_html(bloecke: list) -> str:
             adresse = x(z.adresse) + (f" <span class='ue-klein'>{x(z.hinweis)}</span>"
                                       if z.hinweis else "")
             vergleich = ("✏️ " if z.abweichung else "") + x(z.tab_netz)
+            pruef = ""
+            if mit:
+                pruef = (f"<td>{_ampel(z.pruefung)}"
+                         + (f" <span class='ue-klein'>{x(z.befund)}</span>" if z.befund else "")
+                         + "</td>")
             zeilen.append(f"<tr{klasse}><td>{stufe}</td><td>{x(z.rolle)}</td>"
                           f"<td>{x(z.ansprechwert)}</td><td>{x(z.zeit)}</td><td>{vergleich}</td>"
-                          f"<td>{grund}</td><td>{adresse}</td></tr>")
+                          f"<td>{grund}</td><td>{adresse}</td>{pruef}</tr>")
     zeilen.append("</tbody></table>")
     return css + "".join(zeilen)
 
 
-def uebersicht_csv(bloecke: list, netzname: str = "", stand: str = "", quelle: str = "") -> str:
-    """CSV der Uebersicht (Semikolon, Dezimalkomma, BOM), eine Zeile je Stufe mit Geraetedaten."""
+def uebersicht_csv(bloecke: list, netzname: str = "", stand: str = "", quelle: str = "",
+                   freigabe: str = "") -> str:
+    """
+    CSV der Uebersicht (Semikolon, Dezimalkomma, BOM), eine Zeile je Stufe mit Geraetedaten.
+    freigabe: Urteil fuer den Kopf (netz_freigabe.Freigabe.kopfzeile). Mit Pruefstatus kommen
+    die Spalten "Prüfung" und "Befund" dazu, Befunde ohne Stufe als Zeile "Gerät gesamt".
+    """
     puffer = io.StringIO()
     w = csv.writer(puffer, delimiter=";", lineterminator="\r\n")
     w.writerow(["Einstellung je Gerät", netzname])
+    if freigabe:
+        w.writerow(["Freigabe", freigabe])
     if stand:
         w.writerow(["Stand", stand])
     w.writerow(["Vorschlag", quelle or "keiner, nur Einstellwerte im Netz"])
@@ -633,11 +708,16 @@ def uebersicht_csv(bloecke: list, netzname: str = "", stand: str = "", quelle: s
     w.writerow(["Hinweis", "Werte aus dem Schutz-Engineering-Tool. Tool-Vorgaben, vor der "
                            "Parametrierung am Gerät gegen Handbuch und Netzdaten prüfen."])
     w.writerow([])
-    w.writerow(["Element", "Bezeichnung", "Gerät", "Hauptschutz", "Art", *_SPALTEN, "Status",
-                "Hinweis"])
+    mit = any(b.pruefung for b in bloecke)
+    kopf = ["Element", "Bezeichnung", "Gerät", "Hauptschutz", "Art", *_SPALTEN, "Status", "Hinweis"]
+    w.writerow(kopf + (["Prüfung", "Befund"] if mit else []))
     for b in bloecke:
+        if mit and (b.befund or not b.zeilen):
+            w.writerow([b.element, b.bezeichnung, b.geraet, b.hauptschutz, "", "Gerät gesamt", "",
+                        "", "", "", "", "", "", ""] + [b.pruefung, b.befund])
         for z in b.zeilen:
-            w.writerow([b.element, b.bezeichnung, b.geraet, b.hauptschutz, z.art, z.stufe, z.rolle,
-                        z.ansprechwert, z.zeit, z.tab_netz, z.grund, z.adresse,
-                        "Vorschlag, noch nicht übernommen" if z.status else "", z.hinweis])
+            zeile = [b.element, b.bezeichnung, b.geraet, b.hauptschutz, z.art, z.stufe, z.rolle,
+                     z.ansprechwert, z.zeit, z.tab_netz, z.grund, z.adresse,
+                     "Vorschlag, noch nicht übernommen" if z.status else "", z.hinweis]
+            w.writerow(zeile + ([z.pruefung, z.befund] if mit else []))
     return "﻿" + puffer.getvalue()
