@@ -25,7 +25,7 @@ Tool neue Werte vor und gibt am Ende eine Einstellliste aus.
 | 9 | Staffeldiagramm | Kennlinien aller Geräte in einem Bild | ✅ fertig |
 | 10 | Einstellliste | Alle Werte mit Geräteadresse, als CSV zum Mitnehmen | ✅ fertig |
 | 11 | Bedienung | Bearbeiten statt Löschen, Parameter direkt im Netz-Tab ändern | ✅ fertig |
-| 12 | Motoranlauf | Warnt, wenn eine Stufe beim Anlauf des Motors auslösen würde | ✅ fertig (nur Meldung) |
+| 12 | Motoranlauf | Prüft und hebt seit 08.12.2026 jede I>-Stufe im Pfad über 1,2 × (Anlaufstrom + übrige Motoren), Motor-51 per T über den Anlaufpunkt, Schalter „Anlauf im Gerät abgefangen“ (dyn. Parameterumschaltung) | ✅ fertig (08.12.2026) |
 | 13 | AMZ-Abstand | Bei abhängigen Kennlinien wächst der nötige Abstand mit der Zeit | ✅ fertig |
 | 14 | Robustheit und Feinschliff | Unsinnige Eingaben abfangen, Texte vereinfachen, Browser-Durchlauf | 🔄 laufend |
 | 15 | Programmpaket (.exe) | Neue Module in der `.spec` eintragen, Build testen | ⏳ offen (Kevin) |
@@ -58,8 +58,6 @@ Grob gesagt: **Die Technik ist fertig, jetzt kommen Absicherung und Doku.**
   ein, sobald es lokal installiert ist (Probe-Build 01.12.2026).
 - Einen ruhigen Durchlauf im Browser mit einem selbst gebauten Netz machen und notieren, was
   unklar oder umständlich ist.
-- Optional später: Beim Motoranlauf nicht nur warnen, sondern im Vorschlag gleich eine
-  Untergrenze setzen.
 
 **Bei den Belegen** (überall steht heute eine begründete Annahme)
 - ~~Normtext DIN EN 60909-0 am Original prüfen~~ **erledigt 25.11.2026**: alles bestätigt, zwei
@@ -131,3 +129,14 @@ Die Herleitungen stehen in den `tool_vorgabe_*.md`-Dateien im selben Ordner.
 | Richtung der Staffelung | Von unten nach oben (vom Verbraucher zur Einspeisung), so arbeitet das Tool schon |
 | Tab-Vorgabe | Wird beim Übernehmen eines Vorschlags im Element gemerkt (Merkfelder `_tab:` / `_grund:`), Übersicht je Gerät als Standardansicht der Einstellliste |
 | Gegenprüfung | pandapower optional, Phasenfehler 3-polig max (Motorbeitrag mit μ·q zur Verzögerung der Stufe, p = 1) und 2-polig min, Ring je Lage (`tool_vorgabe_gegenpruefung.md`) |
+
+## Entscheidungen vom 08.12.2026 (vor dem ersten Testlauf mit Max' Netzen)
+
+| Thema | Entscheidung |
+|---|---|
+| Ausgeschaltete Quellen | Notstrom und Reserve im Zustand „aus“ erlaubt, Inselbetrieb über Generator gesperrt |
+| Freigabe der Einstellliste | Werte der Tabelle werden nachgeprüft, „nicht freigegeben“, solange rot |
+| Motoranlauf | Vorschlag setzt die Untergrenze selbst: I>-Stufen ≥ 1,2 × (Anlaufstrom + übrige Motoren), NPAG C1 |
+| Motor 50-1 und 51 | 50-1 über den Anlauf (unter 50-2), 51-Kennlinie per T über Anlaufzeit + 1 s (NPAG C9) |
+| Schalter am Motor | „Anlauf im Gerät abgefangen“ gilt für 50-1 und 51, Liste nennt Werte der dyn. Parameterumschaltung |
+| Nicht lösbar | Über die Zeit wird nicht gelöst (passt nie unter den Netzbetreiber), Wert bleibt, rot mit Abhilfe |

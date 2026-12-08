@@ -88,6 +88,33 @@ k_S_Strom = 1.20
 # Pfad zu einem Motor soll ueber k * Anlaufstrom liegen. Gleicher Wert wie k_S_Strom. Das Handbuch
 # nennt 1,6 nur fuer die 50-2-Stufe des Motors (7SJ66 Hdb. 2.2), fuer I> gibt es keine Herstellervorgabe.
 k_Anlauf_Strom = 1.20
+# Seit 08.12.2026 (docs/tool_vorgabe_stromstaffelung.md, Abschnitt 8): Die Grenze gilt fuer
+#   k_Anlauf_Strom * (Anlaufstrom des Motors + Nennstroeme der uebrigen Motoren unter der Station)
+# Grundlage: NPAG (Schneider), Kap. C1, Abschn. 13: Einstellung ueber der groessten wahrscheinlichen
+# Last "with a suitable margin being allowed for large motor starting currents". Die uebrigen Motoren
+# laufen dabei mit Nennstrom (gleichzeitiger Anlauf mehrerer Motoren ist nicht abgebildet).
+# Der Staffelvorschlag hebt die I>-Stufen im Pfad auf diese Grenze an (vorher nur Meldung).
+#
+# Zeitkriterium: Eine Stufe, die beim Anlauf anregt, ist nur in Ordnung, wenn sie erst nach
+# Anlaufzeit + dt_Anlauf_Reserve ausloest, gerechnet beim Strom der Grenze (AMZ: kuerzeste Zeit).
+# NPAG Kap. C9, Abschn. 4.1.1: "the time setting should be set 1 or 2 seconds above the start time".
+# Tool-Vorgabe: unteres Ende, 1 s. Gilt auch fuer die AMZ-Stufe 51 des Motors (Kennlinie ueber dem
+# Anlaufpunkt, NPAG C9 Abschn. 15.2.3: "just above the motor starting current").
+dt_Anlauf_Reserve = 1.0
+# Groesster Faktor (x IN), den der Anlaufvorschlag einer I>-Stufe gibt (Reglerbereich des Tabs,
+# wie Faktor_max fuer I>>): Trafo I> 1,0 ... 3,0 I/InS (tab_trafo.py), Leitung Iph> 0,5 ... 5,0 x IN
+# (tab_leitung.py). Motor 50-1 und 51 werden in A sekundaer begrenzt (Anlauf_I_sek_max).
+Faktor_max_Anlauf = {
+    ("trafo", "I> OS"): 3.0,
+    ("trafo", "I> US"): 3.0,
+    ("leitung", "Iph>"): 5.0,
+}
+# Einstellbereich 7SJ66 in A sekundaer bei 1-A-Wandler (bei 5 A das Fuenffache):
+# 50-1 Adr. 1204 0,10 ... 35,00 A, 51 Adr. 1207 0,10 ... 4,00 A (tab_motor.py, Hdb. 2.2).
+Anlauf_I_sek_max = {"I> (50-1)": 35.0, "Ip": 4.0}
+# Zeitfaktor der AMZ-Stufe 51 bei IEC-Kennlinie, Adr. 1208: 0,05 ... 3,20 (tab_motor.py).
+T_51_min, T_51_max = 0.05, 3.20
+T_Raster = 0.01
 # Einstellraster des I>>-Faktors (x IN). Der Vorschlag wird auf dieses Raster
 # AUFgerundet, nie abgerundet (ein zu kleiner Wert waere unselektiv).
 Raster_Faktor = 0.01

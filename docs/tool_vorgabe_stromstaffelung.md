@@ -206,35 +206,96 @@ abstand von 0,3 s wird damit noch nicht erreicht.
 | 8 | Einstellbereich der I>>-Stufen: Das Tool nutzt den Reglerbereich der Tabs. **Nachgelesen 16.11.2026** (Sekundärwerte bei IN = 1 A): 7SJ66 50-Stufen 0,10 bis 35,00 A, 7UT613 I>> 0,10 bis 35,00 A, 7SA6 Überstromzeitschutz 0,10 bis 25,00 A. Die Vorschläge in beiden Beispielnetzen liegen darunter (größter Wert T2 I>> OS mit rund 16,8 A sekundär). Eine Prüfung im Code gibt es weiter nicht, 7SD5 ist nicht geprüft. | 7SJ66 Kap. 4.2, 7UT613 Kap. 4.4, 7SA6 Kap. 4.11 |
 | 9 | **Offene Fachfrage Anlauf:** Im Referenznetz liegt Iph> von L1 (360 A, nach Vorschlag 0,8 s) unter dem Anlaufstrom von M1 (752 A, 8 s). Dasselbe gilt für die Motorstufe 50-1 selbst (342 A, 0,5 s, Voreinstellung im Motor-Tab). Ohne Anlaufblockierung würden beide beim Anlauf auslösen. Das Tool prüft bisher nur die I>>-Stufen gegen den Anlaufstrom. Klären, ob 50-1 im Gerät während des Anlaufs gesperrt ist und wie die I>-Stufe der Leitung darüber bemessen werden soll. **Nachgelesen 16.11.2026:** Die Einstellhinweise des 7SJ66 zu 50-1 nennen keine Sperre beim Anlauf. 50-1 soll über dem größten Laststrom liegen, die Verzögerung ergibt sich aus dem Staffelplan. Für 50-2 bestätigt das Handbuch die Regel 1,6 × Anlaufstrom < 50-2 < kleinster zweipoliger Fehlerstrom. Das Gerät hat eine dynamische Ansprechwertumschaltung (Dynamic Cold Load Pickup), ob sie hier die Lösung ist, bleibt eine Frage an den Betreuer. | 7SJ66 Handbuch C53000-B1140-C383-D (09.2023), Abschnitt 2.2 (Einstellhinweise 50-2 und 50-1), Betreuer |
 
-## 8. Anlaufprüfung (Tool-Vorgabe 17.11.2026)
+## 8. Motoranlauf: Prüfung und Vorschlag (Tool-Vorgabe 17.11.2026, erweitert 08.12.2026)
 
-**Was geprüft wird.** Jede I>- und AMZ-Stufe auf dem Weg vom Motor zur Quelle (Motor, Leitung, Trafo
-OS und US, Netzbetreiber) darf beim Motoranlauf nicht auslösen. I>>-Stufen gehören nicht dazu, sie prüft
-die Stromstaffelung (Abschnitt 3, Motor-Tab-Fenster).
+**Was gilt.** Keine I>- oder AMZ-Stufe auf dem Weg vom Motor zur Quelle (Motor, Leitung, Trafo OS
+und US, Netzbetreiber) darf beim Motoranlauf auslösen. I>>-Stufen prüft die Stromstaffelung
+(Abschnitt 3, Motor-Tab-Fenster 1,6 × Anlaufstrom).
 
-**Bewertung** (Stufe auf Bezugsspannung umgerechnet, Anregestrom bei AMZ 1,1 · Ip):
+**Untergrenze je Station** (Stufe auf Bezugsspannung, AMZ mit Anregestrom 1,1 · Ip):
+
+  I_an  ≥  k_Anlauf · (I_A,Motor + Σ I_N,übrige Motoren unter der Station),   k_Anlauf = 1,20
+
+- Grundlage: Schneider Electric, *Network Protection & Automation Guide* (NPAG), Kap. C1, Abschn. 10
+  und 13: Der Ansprechwert muss über der größten wahrscheinlichen Last liegen, „with a suitable
+  margin being allowed for large motor starting currents“.
+- Die übrigen Motoren laufen während des Anlaufs mit Nennstrom weiter. Gleichzeitiger Anlauf
+  mehrerer Motoren und die Last der Trafoabgänge sind nicht abgebildet (keine Lastdaten im Netz).
+- Am Motorgerät selbst zählt nur sein eigener Anlaufstrom.
+
+**Zeitkriterium.** Eine Stufe, die beim Anlauf anregt, ist nur in Ordnung, wenn sie beim Strom der
+Untergrenze (kürzeste AMZ-Zeit) erst nach **Anlaufzeit + 1 s** auslöst (`dt_Anlauf_Reserve`).
+NPAG Kap. C9, Abschn. 4.1.1: „the time setting should be set 1 or 2 seconds above the start time“.
+Tool-Vorgabe ist das untere Ende. Für die AMZ-Stufe 51 des Motors heißt das: Die Kennlinie liegt
+über dem Anlaufpunkt (NPAG C9, Abschn. 15.2.3).
+
+**Bewertung:**
 
 | Ampel | Bedingung |
 |---|---|
-| OK | Ansprechwert ≥ `k_Anlauf_Strom` · Anlaufstrom, oder die Stufe löst erst nach Anlaufzeit + Δt aus, oder 50-1 des Motors ist laut Angabe im Gerät gesperrt |
+| OK | Ansprechwert ≥ Untergrenze, oder Auslösung erst nach Anlaufzeit + 1 s, oder (nur 50-1 und 51 des Motors) „Anlauf im Gerät abgefangen“ |
 | Hinweis | Ansprechwert über dem Anlaufstrom, aber unter der Marge |
-| Prüfen! | Die Stufe regt beim Anlauf an und löst innerhalb der Anlaufzeit aus |
+| Prüfen! | Die Stufe regt beim Anlauf an und löst innerhalb von Anlaufzeit + 1 s aus |
 
-**Tool-Vorgaben.** `k_Anlauf_Strom = 1,20` (Marge für Streuung des Anlaufstroms, ohne Herleitung).
-Anlaufstrom und Anlaufzeit kommen aus den Motorparametern (`t_Anlauf`). Der Schalter „Anlauf im Gerät
-gesperrt“ am Motor (Standard „nein“) gilt **nur für 50-1 des Motors**: Die Leitung L1 ist ein anderes
-Gerät, eine Blockierlogik am Motorrelais hilft dort nicht. Die Prüfung ist **nur eine Meldung**, sie
-ändert keinen Wert und liefert keine Untergrenze für den Stromvorschlag.
+**Vorschlag (neu 08.12.2026, vorher nur Meldung).** Der Staffelvorschlag hebt die Werte selbst an,
+bevor die I>>-Stromstaffelung und die Zeitstaffelung laufen (`netz_stromstaffel.anlaufvorschlag`):
 
-**Abgrenzung.** Die Anlaufüberwachung (48) der SIPROTEC-Geräte sperrt 50-1 und 51 nicht, Dynamic Cold
-Load Pickup gilt für die Wiederzuschaltung nach langer Spannungslosigkeit, nicht für den Anlauf.
-Zusatzlast anderer Abgänge während des Anlaufs ist nicht berücksichtigt. Im Beispielnetz sind drei
-Stufen rot: M1 Ip, M1 I> (50-1) und L1 Iph>.
+| Stufe | Vorschlag | Grenze, sonst Meldung und Wert bleibt |
+|---|---|---|
+| Motor 50-1 | auf k_Anlauf · I_A (aufgerundet auf 0,01 × IN) | muss unter 50-2 bleiben; Einstellbereich 7SJ66 0,10 … 35 A sek. (1 A) |
+| Motor 51 (AMZ) | Zeitfaktor T so, dass t(k_Anlauf · I_A) ≥ t_Anlauf + 1 s (t ist linear in T, aufgerundet auf 0,01) | T ≤ 3,20 (IEC, Adr. 1208). Darüber: Anlauf im Gerät abfangen oder 51 abschalten, wenn 49 die Überlast schützt |
+| Leitung Iph> | auf die Untergrenze der Station | ≤ 5,0 × IN (Reglerbereich Leitungs-Tab) |
+| Trafo I> OS und US | ein Faktor `f_I_Ph` für beide Seiten (Rechenkern), der größere Bedarf zählt | ≤ 3,0 I/InS (Reglerbereich Trafo-Tab) |
+| Netzbetreiber | nie verändert | Meldung „mit dem Netzbetreiber klären“ |
 
-**Offen.** Stufe 2: Untergrenze im Stromvorschlag („nicht lösbar“, wenn Anlauf und Staffelung sich
-widersprechen). Erst nach Rückmeldung des Betreuers oder bei Bedarf am realen Netz.
+- Von unten nach oben. Eine Station wird mindestens auf jeden darunter angehobenen Wert gesetzt.
+  Sonst bliebe oben ein Stromfenster, in dem unten nur die langsame Motor-51 anregt und die
+  Zeitstaffelung sehr lange Zeiten bräuchte (Beispiel: L1 Iph> 906 A statt 903 A, weil M1 50-1
+  durch das Raster bei 903,5 A liegt).
+- Angehoben wird nur, nie abgesenkt. Die Empfindlichkeit der Reserve kann dadurch knapp werden.
+  Das ist gewollt sichtbar (Prüfung „Empfindlichkeit“): Nicht beim Anlauf auszulösen hat Vorrang,
+  eine knappe Reserve ist eine Abwägung für den Planer.
+- Eine UMZ-Stufe über die Zeit statt über den Strom zu lösen (t ≥ Anlaufzeit + 1 s) schlägt das
+  Tool nicht vor: Bei typischen 5 bis 10 s Anlaufzeit passt das nie unter den Netzbetreiber und
+  verlängert die Kurzschlussdauer. Die Prüfung erkennt eine solche Einstellung aber als OK.
+- Der Rechenkern rundet den Primärstrom (Motor 0,1 A, Leitung 0,001 A, Trafo 0,0001 A). Der Vorschlag
+  rundet genauso, Vorschlag und übernommener Wert sind gleich.
+
+**Handrechnung Referenznetz** (`test_netz_anlauf.py`): M1 I_N = 136,683 A, I_A = 751,8 A,
+Untergrenze 902,16 A. 50-1: 902,16 / 136,683 = 6,600 → 6,61 → 903,5 A. L1 Iph>: nicht unter 903,5 A
+→ 3,02 × 300 A = 906 A. 51: Bei 902,16 A und T = 0,5 löst die Kennlinie nach
+0,14 · 0,5 / ((902,16/164)^0,02 − 1) = 2,018 s aus. Nötig sind 9,0 s → T = 0,5 · 9,0 / 2,018 = 2,23
+(2,22 reicht nicht). Ergebnis: In allen drei Beispielnetzen ist die Anlaufprüfung mit dem Vorschlag
+ohne Rot. Die pandapower-Gegenprüfung ist vor und nach der Änderung identisch (Referenznetz 12/12,
+Erdfehler-Beispiel 14/14 OK).
+
+**Schalter „Anlauf im Gerät abgefangen (50-1 und 51)“** (Schlüssel `anlauf_gesperrt`, bisher
+„Anlauf im Gerät gesperrt (50-1)“). Er gilt seit 08.12.2026 für 50-1 **und** 51 des Motors. Dann
+bleiben beide Werte, und die Einstellliste nennt die Werte für die **dynamische
+Parameterumschaltung** (Dynamic Cold Load Pickup): 50c-1 (Adr. 1803) und 51c (Adr. 1805) mindestens
+k_Anlauf · I_A, Active Time (Adr. 1704) mindestens Anlaufzeit + 1 s, Funktion Adr. 117/1701,
+Startbedingung Adr. 1702 „No Current“ oder „Breaker Contact“. Die Leitung ist ein anderes Gerät, für
+sie gilt der Schalter nicht.
+
+**Korrektur der Abgrenzung vom 17.11.2026.** Dort stand, die dynamische Parameterumschaltung gelte
+nur für die Wiederzuschaltung nach langer Spannungslosigkeit, nicht für den Anlauf. Das SIPROTEC-4-
+Handbuch (7SJ61/62/64, Abschn. „Dynamic Cold Load Pickup“) nennt Motoren aber ausdrücklich als
+Anwendungsfall („after a long period of zero voltage (e.g. air-conditioning systems, heating
+installations, motors)“). Mit der Startbedingung „No Current“ greift sie bei jedem Anlauf aus dem
+Stillstand, wenn der Motor länger als CB Open Time (Adr. 1703) stand. Die Anlaufüberwachung (48)
+sperrt 50-1 und 51 dagegen nicht. **Offen:** Adressen und Funktionsumfang am 7SJ66-Handbuch
+bestätigen (das Tool nutzt für den 7SJ66 dieselben 12xx-Adressen wie 7SJ62/64).
+
+**Grenzen.** Kein gleichzeitiger Anlauf mehrerer Motoren, keine Last der Trafoabgänge, Anlaufstrom
+konstant über die Anlaufzeit (übliche Annahme, NPAG C9). Spannungseinbruch beim Anlauf und
+verlängerte Anlaufzeit bei Unterspannung sind nur über die 1 s Reserve abgedeckt.
 
 ## Quellen
+
+Abschnitt 8: Schneider Electric, *Network Protection & Automation Guide*, Kap. C1 „Overcurrent
+Protection for Phase and Earth Faults“ (Abschn. 10, 12, 13) und Kap. C9 „A.C. Motor Protection“
+(Abschn. 4.1.1, 5, 15.2.3); Siemens, *SIPROTEC 4 7SJ62/64 Handbuch* C53000-G1140-C207-8, Abschn. 2.4
+„Dynamic Cold Load Pickup“, Adressen 1701 bis 1705 und 18xx (Wortlaut auch in 7SJ61 und 7SK80).
 
 Dieses Dokument stützt sich auf eigene Herleitungen und auf Werte aus dem bestehenden Tool
 (`konstanten_trafo.py`, `calc_trafo.py`, `calc_leitung.py`, `calc_motor.py`). Für die

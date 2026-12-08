@@ -936,12 +936,9 @@ def _ring(netz: Netz, dt_soll: float, aktuell, ik_an: bool = False):
     if rv.geaendert:
         _aenderungsliste([{
             "Element": w.element, "Stufe": w.stufe,
-            "Größe": "Ansprechwert" if w.art == "Strom" else "Zeit",
-            "bisher": _strom_text(w.alt * w.IN_A, w.alt) if w.art == "Strom" and w.IN_A
-                      else f"{de(w.alt, 2)} s",
-            "neu": _strom_text(w.neu * w.IN_A, w.neu) if w.art == "Strom" and w.IN_A
-                   else f"{de(w.neu, 2)} s",
-            "Warum": w.kurz if w.art == "Strom" else _warum_zeit(w.kurz, dt_soll),
+            "Größe": {"Strom": "Ansprechwert", "Zeitfaktor": "Zeitfaktor T"}.get(w.art, "Zeit"),
+            "bisher": _ring_wert(w, w.alt), "neu": _ring_wert(w, w.neu),
+            "Warum": w.kurz if w.art != "Zeit" else _warum_zeit(w.kurz, dt_soll),
         } for w in rv.geaendert], "Was ist zu ändern (gilt in allen Lagen)")
     else:
         st.caption("Keine Änderung nötig, die Werte im Netz gelten bereits in allen Lagen.")
@@ -952,7 +949,7 @@ def _ring(netz: Netz, dt_soll: float, aktuell, ik_an: bool = False):
         if st.button("✅ Ringvorschlag ins Netz übernehmen", key="netz_ring_uebernehmen"):
             je_element = rv.parameter_je_element()
             netz_herkunft.uebernehmen(netz, je_element,
-                                      netz_einstellliste.aus_ringvorschlag(rv), dt_soll)
+                                      netz_einstellliste.aus_ringvorschlag(rv, netz), dt_soll)
             _erfolg(f"Ringvorschlag übernommen: {len(rv.geaendert)} Werte in "
                     f"{len(je_element)} Elementen gesetzt.")
     with st.expander("Details: alle Werte mit Herleitung"):
@@ -983,25 +980,31 @@ def _vorschlag(netz: Netz, adapter, dt_soll: float, ziel: Netz | None = None):
         st.caption("Im Ring gilt dieser Vorschlag nur für die aktuelle Trennstellenlage. "
                    "Für alle Lagen den Ringvorschlag oben verwenden.")
     if not st.toggle("Staffelvorschlag berechnen", key="netz_vorschlag_an",
-                     help="Erst die I>>-Ansprechwerte über Ik max der nächsten Station (mit "
-                          "Stufensteller und Schaltgruppe), dann jede UMZ-Stufe so schnell wie "
-                          "möglich, aber einen Staffelabstand über allem, was darunter bei "
-                          "demselben Strom auslöst. Endpunkte (Motor, unterste Trafoseite) und "
-                          "Netzbetreiber bleiben unverändert. Herleitung: "
-                          "docs/tool_vorgabe_stromstaffelung.md."):
+                     help="Erst die I>-Stufen im Pfad jedes Motors über 1,2 × (Anlaufstrom + "
+                          "Nennstrom der übrigen Motoren), beim Motor selbst 50-1 über den Anlauf "
+                          "und die 51-Kennlinie über den Anlaufpunkt (außer „Anlauf im Gerät "
+                          "abgefangen“). Dann die I>>-Ansprechwerte über Ik max der nächsten "
+                          "Station (mit Stufensteller und Schaltgruppe), dann jede UMZ-Stufe so "
+                          "schnell wie möglich, aber einen Staffelabstand über allem, was darunter "
+                          "bei demselben Strom auslöst. Zeiten der Endpunkte und der Netzbetreiber "
+                          "bleiben unverändert. Herleitung: docs/tool_vorgabe_stromstaffelung.md."):
         return
     vor = netz_stromstaffel.gesamtvorschlag(netz, adapter, dt_soll=dt_soll)
     _meldungen(vor.meldungen)
     if vor.zeit is None or vor.zeit.pruefung is None:
         return
 
-    n_strom, n_zeit = len(vor.strom.geaendert), len(vor.zeit.geaendert)
+    n_strom = len(vor.strom.geaendert) + len(vor.strom.zeitfaktoren_geaendert)
+    n_zeit = len(vor.zeit.geaendert)
     if n_strom or n_zeit:
         zeilen = [{
             "Element": v.element, "Stufe": v.stufe, "Größe": "Ansprechwert",
             "bisher": _strom_text(v.I_alt_A, v.faktor_alt), "neu": _strom_text(v.I_neu_A, v.faktor_neu),
             "Warum": v.kurz or v.status,
         } for v in vor.strom.geaendert] + [{
+            "Element": v.element, "Stufe": v.stufe, "Größe": "Zeitfaktor T",
+            "bisher": de(v.T_alt, 2), "neu": de(v.T_neu, 2), "Warum": v.kurz or v.grund,
+        } for v in vor.strom.zeitfaktoren_geaendert] + [{
             "Element": v.element, "Stufe": v.stufe, "Größe": "Zeit",
             "bisher": f"{de(v.t_alt_s, 2)} s", "neu": f"{de(v.t_neu_s, 2)} s",
             "Warum": _warum_zeit(v.grund, dt_soll),
@@ -1020,7 +1023,7 @@ def _vorschlag(netz: Netz, adapter, dt_soll: float, ziel: Netz | None = None):
                 unsafe_allow_html=True)
     _staffeldiagramm(netz, p, "Staffeldiagramm mit dem Vorschlag", False)
     if n_strom or n_zeit:
-        st.caption(f"{n_strom} Ansprechwerte und {n_zeit} Zeiten würden geändert. Die Übernahme "
+        st.caption(f"{n_strom} Ansprechwerte bzw. Zeitfaktoren und {n_zeit} Zeiten würden geändert. Die Übernahme "
                    "schreibt sie in die Element-Parameter des Netzes (nicht in die Betriebsmittel-"
                    "Tabs).")
         if st.button("✅ Vorschlag ins Netz übernehmen", key="netz_vorschlag_uebernehmen"):
@@ -1028,11 +1031,11 @@ def _vorschlag(netz: Netz, adapter, dt_soll: float, ziel: Netz | None = None):
             je_element = vor.parameter_je_element()
             netz_herkunft.uebernehmen(ziel, je_element,
                                       netz_einstellliste.aus_gesamtvorschlag(vor), dt_soll)
-            _erfolg(f"Staffelvorschlag übernommen: {n_strom} Ansprechwerte und {n_zeit} Zeiten in "
+            _erfolg(f"Staffelvorschlag übernommen: {n_strom} Ansprechwerte bzw. Zeitfaktoren und {n_zeit} Zeiten in "
                     f"{len(je_element)} Elementen gesetzt.")
 
     with st.expander("Details: alle Stufen, Herleitung und Gegenprüfung"):
-        st.markdown("**1. Strom: I>>-Ansprechwerte**")
+        st.markdown("**1. Strom: I>-Stufen über dem Motoranlauf, dann I>>-Ansprechwerte**")
         st.dataframe(pd.DataFrame([{
             "Element": v.element, "Stufe": v.stufe, "Parameter": v.parameter or "–",
             "I bisher [A]": de(v.I_alt_A, 0), "I Vorschlag [A]": de(v.I_neu_A, 0),
@@ -1041,6 +1044,12 @@ def _vorschlag(netz: Netz, adapter, dt_soll: float, ziel: Netz | None = None):
             "Änderung": "✏️" if v.geaendert else "", "Status": v.status,
             "Begründung": v.grund,
         } for v in vor.strom.vorschlaege]), width="stretch", hide_index=True)
+        if vor.strom.zeitfaktoren:
+            st.dataframe(pd.DataFrame([{
+                "Element": v.element, "Stufe": v.stufe, "Parameter": v.parameter or "–",
+                "T bisher": de(v.T_alt, 2), "T Vorschlag": de(v.T_neu, 2),
+                "Änderung": "✏️" if v.geaendert else "", "Begründung": v.grund,
+            } for v in vor.strom.zeitfaktoren]), width="stretch", hide_index=True)
         st.markdown("**2. Zeit** (mit den Ansprechwerten aus Schritt 1)")
         st.dataframe(pd.DataFrame([{
             "Element": v.element, "Stufe": v.stufe,
@@ -1336,6 +1345,15 @@ def _anlauf(netz: Netz, adapter) -> None:
 
 
 # ── 8. Einstellliste ─────────────────────────────────────────────────────────
+def _ring_wert(w, wert) -> str:
+    """Wert eines RingWert als Text: Strom mit A und × IN, Zeitfaktor als Zahl, Zeit in s."""
+    if w.art == "Strom" and w.IN_A:
+        return _strom_text(wert * w.IN_A, wert)
+    if w.art == "Zeitfaktor":
+        return de(wert, 2)
+    return f"{de(wert, 2)} s"
+
+
 def _einstellliste(netz: Netz, adapter, dt_soll: float, vor, rv, ev=None, ziel: Netz | None = None,
                    ik_an: bool = False) -> None:
     """
@@ -1360,7 +1378,7 @@ def _einstellliste(netz: Netz, adapter, dt_soll: float, vor, rv, ev=None, ziel: 
         quellen["Staffelvorschlag"] = ("Staffelvorschlag", netz_einstellliste.aus_gesamtvorschlag(vor),
                                        (vor.parameter_je_element(),))
     if rv is not None and rv.werte:
-        quellen["Ringvorschlag"] = ("Ringvorschlag", netz_einstellliste.aus_ringvorschlag(rv),
+        quellen["Ringvorschlag"] = ("Ringvorschlag", netz_einstellliste.aus_ringvorschlag(rv, ziel),
                                     (rv.parameter_je_element(),))
     if ev is not None and ev.geaendert:
         erd = netz_einstellliste.aus_erdvorschlag(ev)

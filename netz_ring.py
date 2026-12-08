@@ -110,8 +110,8 @@ class RingWert:
     element: str
     stufe: str
     parameter: str
-    art: str                 # "Zeit" oder "Strom"
-    alt: float               # Zeit in s bzw. Faktor x IN
+    art: str                 # "Zeit", "Strom" oder "Zeitfaktor" (T der AMZ-Stufe, Anlauf)
+    alt: float               # Zeit in s, Faktor x IN bzw. Zeitfaktor T
     neu: float
     grund: str = ""
     kurz: str = ""           # Begruendung in einem Halbsatz
@@ -269,6 +269,10 @@ def _werte_der_lage(g: SS.GesamtVorschlag) -> dict:
         if v.parameter and v.faktor_neu is not None and v.faktor_alt:
             out[(v.element, v.parameter)] = (v.stufe, "Strom", v.faktor_alt, v.faktor_neu,
                                              v.grund, v.kurz or v.status, v.I_alt_A / v.faktor_alt)
+    for v in getattr(g.strom, "zeitfaktoren", []):          # Anlaufvorschlag: T der Motor-51
+        if v.parameter and S._ist_zahl(v.T_neu) and S._ist_zahl(v.T_alt):
+            out[(v.element, v.parameter)] = (v.stufe, "Zeitfaktor", v.T_alt, v.T_neu,
+                                             v.grund, v.kurz or v.status, None)
     return out
 
 

@@ -210,7 +210,8 @@ def test_anlauf_tabelle():
     assert len(df) == 6 and list(df["Ampel"]).count("🔴") == 3 and list(df["Ampel"]).count("🟢") == 3
     assert "3 Stufen lösen beim Motoranlauf aus" in _texte(at.markdown)
     assert "Abschnitt 8" in _texte(at.caption)
-    # Schalter am Motor: 50-1 des Motors wird nicht geprueft, Leitung und Ip bleiben rot
+    # Schalter am Motor (seit 08.12.2026 "Anlauf im Geraet abgefangen"): 50-1 und 51 des Motors
+    # werden nicht geprueft, die Leitung (anderes Geraet) bleibt rot
     netz = at.session_state["netz_modell"]
     p = dict(netz.elemente["M1"].p)
     netz.parameter_setzen("M1", {**p, "anlauf_gesperrt": "ja"})
@@ -218,9 +219,10 @@ def test_anlauf_tabelle():
     at.run()
     _keine_ausnahme(at)
     df = tab(at)
-    assert list(df["Ampel"]).count("🔴") == 2
-    assert "gesperrt" in df[df["Stufe"] == "I> (50-1)"].iloc[0]["Bewertung"]
-    print("Anlauftabelle OK: 6 Zeilen, 3 rot, Schalter wirkt nur auf 50-1 des Motors.")
+    assert list(df["Ampel"]).count("🔴") == 1
+    for st in ("I> (50-1)", "Ip"):
+        assert "abgefangen" in df[df["Stufe"] == st].iloc[0]["Bewertung"]
+    print("Anlauftabelle OK: 6 Zeilen, 3 rot, Schalter wirkt auf 50-1 und 51 des Motors.")
 
 
 def test_staffelung():
@@ -251,28 +253,37 @@ def test_staffelvorschlag():
     at.toggle(key="netz_vorschlag_an").set_value(True).run()
     _keine_ausnahme(at)
     # Knoten, Elemente, Schutzstufen, Hauptschutz, Schutzfunktionen, Staffelung, Aenderungsliste
-    # + Details (Strom, Zeit, Gegenpruefung)
-    assert len(at.dataframe) == 11 and len(at.expander) == 2
+    # + Details (Strom, Zeitfaktor, Zeit, Gegenpruefung)
+    assert len(at.dataframe) == 12 and len(at.expander) == 2
     liste = at.dataframe[6].value
-    assert len(liste) == 11 and list(liste["Größe"]).count("Ansprechwert") == 3   # 3 Stroeme, 8 Zeiten
-    z = liste[(liste["Element"] == "L2") & (liste["Größe"] == "Ansprechwert")].iloc[0]
+    # 5 Stroeme (davon 2 aus dem Motoranlauf), 1 Zeitfaktor, 8 Zeiten
+    assert len(liste) == 14 and list(liste["Größe"]).count("Ansprechwert") == 5
+    z = liste[liste["Größe"] == "Zeitfaktor T"].iloc[0]
+    assert (z["Element"], z["Stufe"], z["bisher"], z["neu"]) == ("M1", "Ip", "0,50", "2,23")
+    z = liste[(liste["Element"] == "L1") & (liste["Stufe"] == "Iph>") & (liste["Größe"] == "Ansprechwert")].iloc[0]
+    assert (z["bisher"], z["neu"]) == ("360 A (1,20 × IN)", "906 A (3,02 × IN)")
+    assert z["Warum"] == "nicht unter M1 I> (50-1) (Anlauf)"
+    z = liste[(liste["Element"] == "L2") & (liste["Stufe"] == "Iph>>")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("600 A (2,00 × IN)", "1701 A (5,67 × IN)")
     assert z["Warum"] == "1,2 × Ik max hinter T2 (OS)"
     z = liste[(liste["Element"] == "T1") & (liste["Stufe"] == "I> OS")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("0,50 s", "1,00 s") and z["Warum"].startswith("0,30 s über T1 (US)")
-    strom = at.dataframe[7].value
-    assert len(strom) == 7 and list(strom["Änderung"]).count("✏️") == 3
+    strom = at.dataframe[7].value                            # 2 Anlauf-Stufen + 7 I>>-Stufen
+    assert len(strom) == 9 and list(strom["Änderung"]).count("✏️") == 5
     z = strom[(strom["Element"] == "T1") & (strom["Stufe"] == "I>> US")].iloc[0]
     assert z["Status"] == "nicht wirksam" and z["Änderung"] == ""
-    df = at.dataframe[8].value
+    tf = at.dataframe[8].value                               # Zeitfaktor der Motor-51
+    assert len(tf) == 1 and tf.iloc[0]["T Vorschlag"] == "2,23"
+    df = at.dataframe[9].value
     assert len(df) == 16 and list(df["Änderung"]).count("✏️") == 8
-    assert len(at.dataframe[9].value) == 17                  # Stromstaffel und Empfindlichkeit
+    gp = at.dataframe[10].value                              # Stromstaffel, Empfindlichkeit, Anlauf
+    assert len(gp) == 17 and "🔴" not in set(gp["Ampel"])
     assert "Stromstaffelung nicht wirksam" in _texte(at.caption)
     assert "Motor-Tab-Fenster" not in _texte(at.warning)
     assert "passt nicht unter den Schutz des Netzbetreibers" in _texte(at.warning)
     assert "Ergebnis mit diesen Werten" in _texte(at.markdown)
     _klick(at, "netz_vorschlag_uebernehmen")
-    assert "3 Ansprechwerte und 8 Zeiten in 4 Elementen" in _texte(at.success)
+    assert "6 Ansprechwerte bzw. Zeitfaktoren und 8 Zeiten in 5 Elementen" in _texte(at.success)
     netz = at.session_state["netz_modell"]
     assert netz.elemente["L2"].p["iph_hh"] == 5.67 and netz.elemente["L1"].p["iph_hh"] == 4.82
     assert netz.elemente["T1"].p["f_I_Ph_HH_OS"] == 13.74
@@ -307,17 +318,24 @@ def test_ring():
     _keine_ausnahme(at)
     assert len(at.dataframe) == 11 and len(at.expander) == 2
     liste = at.dataframe[7].value
-    assert len(liste) == 12
-    z = liste[(liste["Element"] == "L2") & (liste["Größe"] == "Ansprechwert")].iloc[0]
+    # 12 Werte wie bisher + Motoranlauf: L1 Iph>, L2 Iph> (M1 je nach Lage ueber L1 oder L2),
+    # M1 50-1 und der Zeitfaktor der M1-51
+    assert len(liste) == 16
+    z = liste[(liste["Element"] == "L2") & (liste["Stufe"] == "Iph>") & (liste["Größe"] == "Ansprechwert")].iloc[0]
+    assert (z["bisher"], z["neu"]) == ("360 A (1,20 × IN)", "903 A (3,01 × IN)")
+    assert z["Warum"] == "Lage L1: 1,2 × Anlaufstrom M1"
+    z = liste[liste["Größe"] == "Zeitfaktor T"].iloc[0]
+    assert (z["Element"], z["bisher"], z["neu"]) == ("M1", "0,50", "2,23")
+    z = liste[(liste["Element"] == "L2") & (liste["Stufe"] == "Iph>>")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("600 A (2,00 × IN)", "1701 A (5,67 × IN)")
     assert z["Warum"] == "Lage K34: 1,2 × Ik max hinter T2 (OS)"
     z = liste[(liste["Element"] == "T1") & (liste["Stufe"] == "I> OS")].iloc[0]
     assert (z["bisher"], z["neu"]) == ("0,50 s", "1,00 s")
     nachher = at.dataframe[8].value
     assert set(nachher["Ampel"]) == {"🟡"} and len(nachher) == 3
-    assert len(at.dataframe[9].value) == 21                  # alle Werte in den Details
+    assert len(at.dataframe[9].value) == 25                  # alle Werte in den Details (21 + 4 Anlauf)
     _klick(at, "netz_ring_uebernehmen")
-    assert "Ringvorschlag übernommen: 12 Werte in 4 Elementen" in _texte(at.success)
+    assert "Ringvorschlag übernommen: 16 Werte in 5 Elementen" in _texte(at.success)
     netz = at.session_state["netz_modell"]
     assert netz.elemente["L1"].p["iph_hh"] == 5.67 and netz.elemente["L2"].p["iph_hh"] == 5.67
     assert netz.elemente["T1"].p["f_I_Ph_HH_US"] == 8.84
@@ -761,7 +779,10 @@ def test_einstellliste_ist_und_vorschlag():
     wahl.set_value("Staffelvorschlag").run()
     _keine_ausnahme(at)
     liste = at.dataframe[-1].value
-    assert list(liste["geändert"]).count("ja") == 9      # 3 Ansprechwerte + 8 Zeiten auf 9 Stufen (L1/L2 Iph>>, T1 I>> OS haben beides)
+    # 5 Ansprechwerte + 1 Zeitfaktor + 8 Zeiten auf 11 Stufen (seit 08.12.2026 mit Motoranlauf)
+    assert list(liste["geändert"]).count("ja") == 11
+    z = liste[(liste["Element"] == "M1") & (liste["Stufe"] == "Ip")].iloc[0]
+    assert z["T-Mult. neu"] == "2,23" and z["Begründung"].startswith("Zeitfaktor: Kennlinie über Anlauf M1")
     z = liste[(liste["Element"] == "L2") & (liste["Stufe"] == "Iph>>")].iloc[0]
     assert z["I prim. neu [A]"] == "1701,0" and "Ansprechwert" in z["Begründung"]
     # Schalter aus: Liste weg, Modell nie veraendert
@@ -805,8 +826,9 @@ def test_uebersicht_je_geraet():
     at.radio(key="netz_liste_quelle").set_value("Staffelvorschlag").run()
     _keine_ausnahme(at)
     text = _uebersicht_text(at)
-    assert "4 von 6 Geräten weichen für die Selektivität von der Tab-Vorgabe ab (11 Werte)" in text
-    assert "11 Werte stammen aus dem gewählten Vorschlag" in text
+    assert "5 von 6 Geräten weichen für die Selektivität von der Tab-Vorgabe ab (14 Werte)" in text
+    assert "14 Werte stammen aus dem gewählten Vorschlag" in text
+    assert "T 0,50 → 2,23" in text
     assert "0,50 s → 1,00 s" in text and "Vorschlag, noch nicht übernommen" in text
     # Uebernehmen: Tab-Wert und Grund bleiben sichtbar, auch in der Ist-Liste
     _klick(at, "netz_vorschlag_uebernehmen")
@@ -814,11 +836,11 @@ def test_uebersicht_je_geraet():
     netz = at.session_state["netz_modell"]
     assert netz.elemente["T1"].p["_grund:t_I_Ph"].startswith("0,30 s über T1 (US)")
     text = _uebersicht_text(at)
-    assert "4 von 6 Geräten weichen für die Selektivität von der Tab-Vorgabe ab (11 Werte)" in text
+    assert "5 von 6 Geräten weichen für die Selektivität von der Tab-Vorgabe ab (14 Werte)" in text
     assert "noch nicht übernommen" not in text and "0,50 s → 1,00 s" in text
-    assert "1,2 × Ik max hinter T1 (US)" in text
+    assert "1,2 × Ik max hinter T1 (US)" in text and "T 0,50 → 2,23" in text
     at.radio(key="netz_liste_quelle").set_value("Einstellwerte im Netz (Ist)").run()
-    assert "(11 Werte)" in _uebersicht_text(at)                        # auch ohne Vorschlag
+    assert "(14 Werte)" in _uebersicht_text(at)                        # auch ohne Vorschlag
     # Elementtabelle zaehlt die Merkfelder nicht mit
     elemente = at.dataframe[1].value.set_index("Element")
     merk = [k for k in netz.elemente["T1"].p if k.startswith(("_tab:", "_grund:"))]
@@ -975,11 +997,17 @@ def test_einstellliste_freigabe():
     at.toggle(key="netz_vorschlag_an").set_value(True).run()
     at.radio(key="netz_liste_quelle").set_value("Staffelvorschlag").run()
     _keine_ausnahme(at)
-    assert any(e.value.startswith("Nicht freigegeben: 2 Geräte mit rotem Befund (L1, M1)")
-               for e in at.error)
+    # Seit 08.12.2026 hebt der Vorschlag die Stufen ueber den Motoranlauf: kein Rot mehr,
+    # gelb bleibt T1 gegen den Netzbetreiber (0,20 s statt 0,30 s)
+    assert not any("freigegeben" in e.value for e in at.error)
+    assert any(w.value.startswith("Freigegeben mit Hinweisen: keine roten Befunde, Hinweise bei T1")
+               for w in at.warning)
     # Alle Spalten: Urteil bleibt sichtbar
     at.radio(key="netz_liste_ansicht").set_value("Alle Spalten").run()
     _keine_ausnahme(at)
+    assert any(w.value.startswith("Freigegeben mit Hinweisen") for w in at.warning)
+    # Ist-Werte bleiben rot (Urteil folgt der gewaehlten Quelle)
+    at.radio(key="netz_liste_quelle").set_value("Einstellwerte im Netz (Ist)").run()
     assert any(e.value.startswith("Nicht freigegeben") for e in at.error)
     # Ohne Motor: freigegeben mit Hinweisen (gelb)
     at = _beispiel()

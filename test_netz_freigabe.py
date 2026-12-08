@@ -171,12 +171,15 @@ def test_ring():
     assert fg.status_von("T1") == F.ROT and "Netzbetreiber" in t1 and "löst nicht vor ihm aus" in t1
     # gleicher Befund in allen Lagen steht einmal und ohne Lagenangabe
     assert t1.count("Netzbetreiber") == 1 and "Trennstelle" not in t1.split(" · ")[0]
-    # Befund nur in einzelnen Lagen: mit Trennstelle
-    assert "Trennstelle L1:" in fg.text_von("L2")
-    # mit eingegebenen Ik ist der Ring unter E1 selektiv (Checkliste 2.4a), Rot nur Motoranlauf
+    # Befund nur in einzelnen Lagen: mit Trennstelle. Seit 08.12.2026 hebt der Ringvorschlag L2 Iph>
+    # ueber den Anlauf von M1 (Lage L1), dadurch wird die Reserve fuer den Fehler an K5 knapp
+    assert fg.text_von("L2").startswith("Trennstelle K34 oder L1: Empfindlichkeit:")
+    assert fg.status_von("L2") == F.GELB and fg.status_von("M1") == F.OK
+    # mit eingegebenen Ik ist der Ring unter E1 selektiv (Checkliste 2.4a), mit Anlaufvorschlag
+    # ohne roten Befund: freigegeben mit Hinweisen (T1 gegen den Netzbetreiber 0,20 s)
     rv2 = netz_ring.ringvorschlag(n, dt_soll=0.30)
     fg2 = F.pruefe(F.netz_mit_werten(n, rv2.parameter_je_element()), 0.30)
-    assert all(b.art == F.ANLAUF for b in fg2.befunde if b.status == F.ROT)
+    assert fg2.status == F.GELB and {b.element for b in fg2.befunde} == {"T1"}
     print("Ring OK.")
 
 
@@ -184,33 +187,50 @@ def test_ring():
 def test_uebersicht_und_csv():
     n = _netz()
     ad, vor = _vorschlag(n)
-    liste = E.erstelle(n, ad, E.aus_gesamtvorschlag(vor), "Staffelvorschlag", dt_soll=0.30)
     rollen = netz_schutzrollen.ermittle(n, ad)
+    # a) Ist-Werte: rot (Motoranlauf, Zeitabstaende der Tab-Werte)
+    ist = E.erstelle(n, ad, None, "", dt_soll=0.30)
+    fg_ist = F.pruefe(n, 0.30)
+    bl_ist = E.uebersicht(n, ist, ad, rollen, fg_ist)
+    l1 = {z.stufe: z for z in next(b for b in bl_ist if b.element == "L1").zeilen}
+    m1 = {z.stufe: z for z in next(b for b in bl_ist if b.element == "M1").zeilen}
+    assert l1["Iph>"].pruefung == F.ROT and "Anlauf M1" in l1["Iph>"].befund
+    assert m1["Ip"].pruefung == F.ROT and m1["I> (50-1)"].pruefung == F.ROT
+    text = E.uebersicht_csv(bl_ist, "x", "08.12.2026", "", fg_ist.kopfzeile())
+    zeilen = list(csv.reader(io.StringIO(text.lstrip("\ufeff")), delimiter=";"))
+    assert zeilen[1][0] == "Freigabe" and zeilen[1][1].startswith(F.NICHT_FREI)
+    kopf = next(z for z in zeilen if z and z[0] == "Element")
+    assert kopf[-2:] == ["Prüfung", "Befund"]
+    daten = [z for z in zeilen[zeilen.index(kopf) + 1:] if z]
+    assert all(len(z) == len(kopf) for z in daten)
+    rot = {(z[0], z[5]) for z in daten if z[-2] == F.ROT}
+    assert {("L1", "Iph>"), ("M1", "Ip"), ("M1", "I> (50-1)")} <= rot
+    assert "🔴" in E.als_html(bl_ist)
+    assert E.als_csv(ist, freigabe=fg_ist.kopfzeile()).splitlines()[1].startswith(
+        "Freigabe;Nicht freigegeben")
+    # b) Staffelvorschlag (seit 08.12.2026 mit Motoranlauf): keine roten Befunde mehr
+    liste = E.erstelle(n, ad, E.aus_gesamtvorschlag(vor), "Staffelvorschlag", dt_soll=0.30)
     fg = F.pruefe(F.netz_mit_werten(n, vor.parameter_je_element()), 0.30)
     ohne = E.uebersicht(n, liste, ad, rollen)
     mit = E.uebersicht(n, liste, ad, rollen, fg)
     assert [b.element for b in ohne] == [b.element for b in mit]
     assert all(b.pruefung == "" for b in ohne)
     assert {b.element: b.pruefung for b in mit} == {
-        "E1": F.OK, "T1": F.GELB, "L1": F.ROT, "L2": F.OK, "M1": F.ROT, "T2": F.OK}
+        "E1": F.OK, "T1": F.GELB, "L1": F.OK, "L2": F.OK, "M1": F.OK, "T2": F.OK}
     l1 = {z.stufe: z for z in next(b for b in mit if b.element == "L1").zeilen}
-    assert l1["Iph>"].pruefung == F.ROT and "Anlauf M1" in l1["Iph>"].befund
-    assert l1["Iph>>"].pruefung == F.OK and l1["Iph>>"].befund == ""
+    assert l1["Iph>"].pruefung == F.OK and l1["Iph>"].befund == ""
     # ohne Pruefung bleibt die CSV wie bisher
     alt = E.uebersicht_csv(ohne, "x", "", "Staffelvorschlag")
     assert "Freigabe" not in alt and "Prüfung" not in alt
     text = E.uebersicht_csv(mit, "x", "08.12.2026", "Staffelvorschlag", fg.kopfzeile())
-    zeilen = list(csv.reader(io.StringIO(text.lstrip("﻿")), delimiter=";"))
-    assert zeilen[1][0] == "Freigabe" and zeilen[1][1].startswith(F.NICHT_FREI)
+    zeilen = list(csv.reader(io.StringIO(text.lstrip("\ufeff")), delimiter=";"))
+    assert zeilen[1][1].startswith(F.FREI_HINWEIS)
     kopf = next(z for z in zeilen if z and z[0] == "Element")
-    assert kopf[-2:] == ["Prüfung", "Befund"]
     daten = [z for z in zeilen[zeilen.index(kopf) + 1:] if z]
-    assert all(len(z) == len(kopf) for z in daten)
-    assert sum(z[-2] == F.ROT for z in daten) == 3        # L1 Iph>, M1 Ip, M1 I> (50-1)
+    assert not any(z[-2] == F.ROT for z in daten)
+    assert [(z[0], z[5]) for z in daten if z[-2] == F.GELB] == [("T1", "I> OS"), ("T1", "I>> US")]
     html = E.als_html(mit)
-    assert "<th>Prüfung</th>" in html and "🔴" in html and "<th>Prüfung</th>" not in E.als_html(ohne)
-    alle = E.als_csv(liste, freigabe=fg.kopfzeile())
-    assert alle.splitlines()[1].startswith("Freigabe;Nicht freigegeben")
+    assert "<th>Prüfung</th>" in html and "🔴" not in html and "<th>Prüfung</th>" not in E.als_html(ohne)
     print("Übersicht und CSV OK.")
 
 

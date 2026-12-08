@@ -7,7 +7,8 @@ Reines Python-Modul OHNE Streamlit (isoliert testbar).
 Einstieg:
   stromvorschlag(netz)       -> StromErgebnis    (I>>-Ansprechwerte je Stufe mit Begruendung)
   pruefe_strom(netz)         -> StromPruefErgebnis (Gegenpruefung: Stromstaffel, Empfindlichkeit)
-  gesamtvorschlag(netz)      -> GesamtVorschlag  (erst Strom, dann Zeit, dann Gegenpruefung)
+  anlaufvorschlag(netz)      -> AnlaufErgebnis   (I>-Stufen ueber den Motoranlauf, 51 des Motors)
+  gesamtvorschlag(netz)      -> GesamtVorschlag  (Anlauf, dann I>>-Strom, dann Zeit, dann Pruefung)
 
 Herleitung, Annahmen und Grenzen: docs/tool_vorgabe_stromstaffelung.md.
 
@@ -31,6 +32,14 @@ Zeitstufe gestaffelt und es gibt einen Hinweis (typisch bei kurzen Kabeln).
 
 Nach dem Stromvorschlag laeuft die Zeitstaffelung (netz_selektivitaet) mit den
 neuen Ansprechwerten, danach die Gegenpruefung beider.
+
+Motoranlauf (seit 08.12.2026, docs/tool_vorgabe_stromstaffelung.md, Abschnitt 8): VOR dem
+Stromvorschlag hebt der Anlaufvorschlag jede I>-Stufe im Pfad eines Motors ueber
+  k_Anlauf * (Anlaufstrom + Nennstroeme der uebrigen Motoren unter der Station)
+(NPAG C1 Abschn. 13). Die 50-1 des Motors selbst ebenso, die AMZ-Stufe 51 des Motors bekommt einen
+Zeitfaktor T, mit dem ihre Kennlinie beim Anlauf erst nach Anlaufzeit + 1 s ausloest (NPAG C9).
+Ist am Motor "Anlauf im Geraet abgefangen" gesetzt (dynamische Parameterumschaltung), bleiben
+50-1 und 51 des Motors unveraendert. Der Netzbetreiber wird nie veraendert, nur gemeldet.
 
 Robustheit: Das Modul wirft nie. Fehlende Daten fuehren zu Meldungen.
 """
@@ -83,6 +92,50 @@ class Stromvorschlag:
 
 
 @dataclass(frozen=True)
+class Zeitfaktorvorschlag:
+    """Neuer Zeitfaktor T einer AMZ-Stufe (Anlaufvorschlag, Motor-51)."""
+    element: str
+    stufe: str
+    parameter: str | None          # Schluessel im Element-Parametersatz (T_51)
+    T_alt: float
+    T_neu: float
+    status: str
+    grund: str
+    kurz: str = ""
+
+    @property
+    def geaendert(self) -> bool:
+        return self.status == ANGEHOBEN and abs(self.T_neu - self.T_alt) > 1e-9
+
+
+@dataclass(frozen=True)
+class Anlauffall:
+    """Ein Motor, der anlaeuft, und was er auf jeder Station im Pfad bedeutet (Bezugsspannung)."""
+    motor: str
+    I_anl_bez: float               # Anlaufstrom des Motors
+    t_anl: float                   # Anlaufzeit [s]
+    abgefangen: bool               # Anlauf im Motorgeraet abgefangen (50-1 und 51 des Motors)
+    pfad: tuple                    # Element-IDs vom Motor zur Quelle
+    zusatz_bez: dict = field(default_factory=dict)   # Element -> Nennstroeme der uebrigen Motoren
+
+    def strom(self, eid: str) -> float:
+        """Strom durch die Station eid waehrend des Anlaufs (ohne Marge)."""
+        return self.I_anl_bez + self.zusatz_bez.get(eid, 0.0)
+
+    def grenze(self, eid: str) -> float:
+        """Untergrenze fuer den Ansprechwert der Station eid: k_Anlauf * strom."""
+        return KN.k_Anlauf_Strom * self.strom(eid)
+
+
+@dataclass
+class AnlaufErgebnis:
+    adapter: object = None                              # AdapterErgebnis mit den neuen Werten
+    strom: list = field(default_factory=list)           # Stromvorschlag je I>-Stufe (nur geaenderte)
+    zeitfaktoren: list = field(default_factory=list)    # Zeitfaktorvorschlag (Motor-51)
+    meldungen: list = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class Stromstufenpruefung:
     """Gegenpruefung je Paar (unten, oben)."""
     art: str                       # "Stromstaffel" oder "Empfindlichkeit"
@@ -114,6 +167,7 @@ class StromErgebnis:
     meldungen: list = field(default_factory=list)
     adapter: object = None                       # AdapterErgebnis mit den neuen Ansprechwerten
     pruefung: StromPruefErgebnis | None = None   # Gegenpruefung mit den neuen Werten
+    zeitfaktoren: list = field(default_factory=list)   # Anlaufvorschlag: T der Motor-51
 
     @property
     def ok(self) -> bool:
@@ -123,12 +177,19 @@ class StromErgebnis:
     def geaendert(self) -> list:
         return [v for v in self.vorschlaege if v.geaendert]
 
+    @property
+    def zeitfaktoren_geaendert(self) -> list:
+        return [v for v in self.zeitfaktoren if v.geaendert]
+
     def parameter_je_element(self) -> dict:
-        """Element-ID -> {Faktor-Schluessel: Faktor} fuer jede geaenderte Stufe."""
+        """Element-ID -> {Schluessel: Wert} fuer jede geaenderte Stufe (Faktor x IN bzw. T)."""
         out = {}
         for v in self.geaendert:
             if v.parameter and v.faktor_neu is not None:
                 out.setdefault(v.element, {})[v.parameter] = v.faktor_neu
+        for v in self.zeitfaktoren_geaendert:
+            if v.parameter:
+                out.setdefault(v.element, {})[v.parameter] = v.T_neu
         return out
 
 
@@ -144,8 +205,8 @@ class GesamtVorschlag:
 
     @property
     def geaendert(self) -> list:
-        """Alle geaenderten Strom- und Zeitwerte (beide Vorschlagsarten)."""
-        out = list(self.strom.geaendert)
+        """Alle geaenderten Strom-, Zeitfaktor- und Zeitwerte."""
+        out = list(self.strom.geaendert) + list(self.strom.zeitfaktoren_geaendert)
         if self.zeit is not None:
             out += self.zeit.geaendert
         return out
@@ -314,12 +375,14 @@ def _endpunkt(netz, ad, ort: S.Schutzort, U: float, erg: StromErgebnis) -> None:
         if e.typ == "motor":
             I_anl = netz_adapter.anlaufstrom_A(p)
             grenze = None if I_anl is None else konstanten_motor.f_50_2_Anlauf_Sicherheit * I_anl
-            if grenze is not None and s.I_prim_A < grenze:
+            if grenze is not None and s.I_prim_A < grenze * (1 - KN.EPS_STROM):   # Toleranz wie ueberall
+                # gerundet gleich aussehende Werte mit Nachkommastelle (sonst "268 A unter 268 A")
+                st = next((k for k in range(3) if de(s.I_prim_A, k) != de(grenze, k)), 2)
                 erg.meldungen.append(Meldung(
                     WARNUNG,
-                    f"{ort.element} {s.stufe}: {de(s.I_prim_A, 0)} A liegt unter dem Motor-Tab-Fenster "
+                    f"{ort.element} {s.stufe}: {de(s.I_prim_A, st)} A liegt unter dem Motor-Tab-Fenster "
                     f"{de(konstanten_motor.f_50_2_Anlauf_Sicherheit, 1)} × Anlaufstrom "
-                    f"({de(grenze, 0)} A, Anlauf {de(I_anl, 0)} A). Im Motor-Tab prüfen. "
+                    f"({de(grenze, st)} A, Anlauf {de(I_anl, 0)} A). Im Motor-Tab prüfen. "
                     f"Der Vorschlag für die Stationen darüber nutzt mindestens den Anlaufstrom.",
                     (ort.element,)))
 
@@ -438,8 +501,8 @@ def pruefe_strom(netz, adapter=None, U_bezug_kV: float | None = None,
                        Ansprechwert des oberen Schutzes. Gelb ab 1, rot darunter.
                        Beim Motor gilt Ik min an seinem Anschlussknoten.
       Anlauf:          Jede I>- und AMZ-Stufe im Pfad zu einem Motor soll ueber
-                       k_Anlauf * Anlaufstrom liegen oder erst nach Anlaufzeit + Delta t
-                       ausloesen. Nur Pruefung mit Meldung, das Tool aendert nichts.
+                       k_Anlauf * (Anlaufstrom + Nennstroeme der uebrigen Motoren) liegen
+                       oder erst nach Anlaufzeit + dt_Anlauf_Reserve ausloesen (08.12.2026).
     Wirft nie.
     """
     erg = StromPruefErgebnis()
@@ -511,62 +574,330 @@ def _stationsname(eid: str, stufe: str, typ: str) -> str:
     return eid
 
 
-def _pruefe_anlauf(netz, ad, U: float, erg: StromPruefErgebnis) -> None:
+# ── Motoranlauf: Faelle, Pruefung, Vorschlag ─────────────────────────────────
+MOTOR_STUFEN_ABGEFANGEN = ("I> (50-1)", "Ip")     # deckt der Schalter am Motor ab
+
+
+def ist_anlaufgesperrt(p: dict) -> bool:
+    """Schalter am Motor: Anlauf im Geraet abgefangen (Schluessel seit 17.11.2026 unveraendert)."""
+    return str(p.get("anlauf_gesperrt", "nein")).lower() == "ja"
+
+
+def _anlauf_stufe(s) -> bool:
+    """I>- und AMZ-Stufen (keine I>>-Stufe), aktiv und mit Ansprechwert."""
+    return s.aktiv and S._ist_zahl(s.I_prim_A) and s.I_prim_A > 0 and ">>" not in s.stufe
+
+
+def anlauffaelle(netz, ad, U: float) -> list:
     """
-    Anlaufpruefung (Tool-Vorgabe 17.11.2026, docs/tool_vorgabe_stromstaffelung.md, Abschnitt 8):
-    Jede I>- und AMZ-Stufe auf dem Weg vom Motor zur Quelle darf beim Anlauf nicht ausloesen.
-    OK     Ansprechwert >= k_Anlauf * Anlaufstrom (auf Bezugsspannung), oder die Stufe loest erst
-           nach Anlaufzeit + Delta t aus, oder 50-1 des Motors ist laut Angabe im Geraet gesperrt.
-    Gelb   Ansprechwert ueber dem Anlaufstrom, aber unter der Marge.
-    Rot    Die Stufe regt beim Anlauf an und loest innerhalb der Anlaufzeit aus.
-    I>>-Stufen prueft die Stromstaffelung (Motor-Tab-Fenster, Abschnitt 3). Zusatzlast anderer
-    Abgaenge ist nicht beruecksichtigt. Das Modell wird nicht veraendert.
+    Je eingeschaltetem Motor mit Anlaufstrom ein Anlauffall. Auf jeder Station im Pfad zaehlen
+    die Nennstroeme der uebrigen eingeschalteten Motoren dazu, die ebenfalls ueber diese Station
+    versorgt werden (sie laufen waehrend des Anlaufs weiter). Alles auf Bezugsspannung U.
     """
     topo = ad.topologie
-    stufen = {}
-    for st in ad.stufen:
-        if st.aktiv and S._ist_zahl(st.I_prim_A) and st.I_prim_A > 0 and ">>" not in st.stufe:
-            stufen.setdefault(st.element, []).append(st)
+    motoren = {}
     for mid, m in sorted(netz.elemente.items()):
         if m.typ != "motor" or m.zustand != "ein":
             continue
-        pfad = topo.pfad_zur_quelle(mid)
+        pfad = tuple(topo.pfad_zur_quelle(mid))
         p = ad.p_voll.get(mid, {})
-        I_anl = netz_adapter.anlaufstrom_A(p)
-        if not pfad or I_anl is None or I_anl <= 0:
+        if not pfad or m.von not in netz.knoten:
             continue
-        UN_m = netz.knoten[m.von].UN_kV
-        I_anl_bez = S.auf_bezug(I_anl, UN_m, U)
-        t_anl = p.get("t_Anlauf", konstanten_motor.t_Anlauf_def)
-        t_anl = float(t_anl) if S._ist_zahl(t_anl) else float(konstanten_motor.t_Anlauf_def)
-        grenze = KN.k_Anlauf_Strom * I_anl_bez
-        gesperrt = str(p.get("anlauf_gesperrt", "nein")).lower() == "ja"
-        for eid in pfad:
+        UN = netz.knoten[m.von].UN_kV
+        IN = netz_adapter.nennstrom_A("motor", "Ip", p)
+        IA = netz_adapter.anlaufstrom_A(p)
+        t = p.get("t_Anlauf", konstanten_motor.t_Anlauf_def)
+        motoren[mid] = dict(
+            pfad=pfad, p=p,
+            IN=None if not S._ist_zahl(IN) or IN <= 0 else S.auf_bezug(IN, UN, U),
+            IA=None if IA is None else S.auf_bezug(IA, UN, U),
+            t=float(t) if S._ist_zahl(t) else float(konstanten_motor.t_Anlauf_def))
+    faelle = []
+    for mid, d in motoren.items():
+        if d["IA"] is None or d["IA"] <= 0:
+            continue
+        zusatz = {}
+        for eid in d["pfad"][1:]:                    # die Stationen ueber dem Motor
+            summe = sum(o["IN"] or 0.0 for oid, o in motoren.items()
+                        if oid != mid and eid in o["pfad"])
+            if summe > 0:
+                zusatz[eid] = summe
+        faelle.append(Anlauffall(mid, d["IA"], d["t"], ist_anlaufgesperrt(d["p"]), d["pfad"],
+                                 zusatz))
+    return faelle
+
+
+def _zusatz_text(fall: Anlauffall, eid: str) -> str:
+    z = fall.zusatz_bez.get(eid, 0.0)
+    return f" + {de(z, 0)} A Nennstrom übrige Motoren" if z > 0 else ""
+
+
+def _pruefe_anlauf(netz, ad, U: float, erg: StromPruefErgebnis) -> None:
+    """
+    Anlaufpruefung (docs/tool_vorgabe_stromstaffelung.md, Abschnitt 8, Stand 08.12.2026):
+    Jede I>- und AMZ-Stufe auf dem Weg vom Motor zur Quelle darf beim Anlauf nicht ausloesen.
+    Grenze je Station: k_Anlauf * (Anlaufstrom + Nennstroeme der uebrigen Motoren darunter).
+    OK     Ansprechwert >= Grenze, oder die Stufe loest beim Strom der Grenze erst nach
+           Anlaufzeit + dt_Anlauf_Reserve aus, oder (nur 50-1 und 51 des Motors selbst) der
+           Anlauf ist im Motorgeraet abgefangen (Schalter am Motor).
+    Gelb   Ansprechwert ueber dem Anlaufstrom, aber unter der Marge.
+    Rot    Die Stufe regt beim Anlauf an und loest innerhalb von Anlaufzeit + Reserve aus.
+    I>>-Stufen prueft die Stromstaffelung (Motor-Tab-Fenster, Abschnitt 3).
+    """
+    stufen = {}
+    for st in ad.stufen:
+        if _anlauf_stufe(st):
+            stufen.setdefault(st.element, []).append(st)
+    reserve = KN.dt_Anlauf_Reserve
+    for fall in anlauffaelle(netz, ad, U):
+        mid = fall.motor
+        for eid in fall.pfad:
             for s in stufen.get(eid, []):
                 ist = S.anregestrom_bez(s, U)
+                grenze, I_last = fall.grenze(eid), fall.strom(eid)
                 station = _stationsname(eid, s.stufe, netz.elemente[eid].typ)
                 kopf = (f"{station} {s.stufe} {de(ist, 0)} A bez., Anlaufstrom {mid} "
-                        f"{de(I_anl_bez, 0)} A bez., Untergrenze {de(grenze, 0)} A bez. "
-                        f"({de(KN.k_Anlauf_Strom, 1)} × Anlauf).")
-                if gesperrt and eid == mid and s.stufe.startswith("I> (50-1)"):
-                    status, text = S.OK, kopf + " Anlauf im Gerät gesperrt (Angabe am Motor), nicht geprüft."
+                        f"{de(fall.I_anl_bez, 0)} A bez.{_zusatz_text(fall, eid)}, Untergrenze "
+                        f"{de(grenze, 0)} A bez. ({de(KN.k_Anlauf_Strom, 1)} × Anlauf).")
+                t = None
+                if fall.abgefangen and eid == mid and s.stufe in MOTOR_STUFEN_ABGEFANGEN:
+                    status, text = S.OK, kopf + (" Anlauf im Gerät abgefangen (Angabe am Motor, "
+                                                 "dynamische Parameterumschaltung), nicht geprüft.")
                 elif ist >= grenze * (1 - KN.EPS_STROM):
                     status, text = S.OK, kopf + " Löst beim Anlauf nicht aus."
-                elif ist > I_anl_bez * (1 + KN.EPS_STROM):
-                    status, text = S.GELB, kopf + (f" Über dem Anlaufstrom, aber unter der Marge "
-                                                   f"(Faktor {de(ist / I_anl_bez, 2)}).")
                 else:
-                    t = S.zeit_der_stufe(s, I_anl_bez, U)
-                    if t is not None and t >= t_anl + KN.dt_Staffel_soll:
+                    t = S.zeit_der_stufe(s, grenze, U)
+                    if t is not None and t >= fall.t_anl + reserve - KN.EPS_ZEIT:
                         status, text = S.OK, kopf + (f" Regt an, löst aber erst nach {de(t, 1)} s aus "
-                                                     f"(Anlaufzeit {de(t_anl, 1)} s).")
+                                                     f"(Anlaufzeit {de(fall.t_anl, 1)} s + "
+                                                     f"{de(reserve, 1)} s Reserve).")
+                    elif ist > I_last * (1 + KN.EPS_STROM):
+                        status, text = S.GELB, kopf + (f" Über dem Anlaufstrom, aber unter der Marge "
+                                                       f"(Faktor {de(ist / I_last, 2)}).")
                     else:
                         zeit = "" if t is None else f" nach {de(t, 2)} s"
+                        abhilfe = ("Ansprechwert anheben oder Anlauf im Gerät abfangen."
+                                   if eid == mid else "Ansprechwert anheben.")
                         status, text = S.ROT, kopf + (f" Regt beim Anlauf an und löst{zeit} aus "
-                                                      f"(Anlaufzeit {de(t_anl, 1)} s). Ansprechwert "
-                                                      f"anheben, Anlauf im Gerät sperren oder prüfen.")
+                                                      f"(Anlaufzeit {de(fall.t_anl, 1)} s + "
+                                                      f"{de(reserve, 1)} s Reserve). {abhilfe}")
                 erg.pruefungen.append(Stromstufenpruefung(
                     "Anlauf", mid, station, s.stufe, status, grenze, ist, text))
+
+
+def anlaufvorschlag(netz, adapter=None, U_bezug_kV: float | None = None) -> AnlaufErgebnis:
+    """
+    Untergrenzen aus dem Motoranlauf in die Stufen schreiben (Kopie des Adapters, Netz bleibt).
+    Reihenfolge von der Last zur Quelle:
+      1. Motor selbst (nur ohne "Anlauf im Geraet abgefangen"):
+         50-1 auf k_Anlauf * Anlaufstrom, aber unter 50-2. 51 (AMZ): T so, dass die Kennlinie
+         beim Strom der Grenze erst nach Anlaufzeit + Reserve ausloest.
+      2. Jede I>-Stufe einer Station im Pfad (Leitung Iph>, Trafo I> OS/US) auf die Grenze der
+         Station, mindestens auf jeden darunter angehobenen Wert (sonst laege oben ein Fenster,
+         in dem nur die langsame 51 des Motors anregt). Trafo: ein Faktor fuer beide Seiten.
+      3. Netzbetreiber: nie veraendert, nur gemeldet.
+    Angehoben wird nur, nie abgesenkt. Passt ein Wert nicht in den Einstellbereich, bleibt er
+    und die Anlaufpruefung meldet rot. Wirft nie.
+    """
+    erg = AnlaufErgebnis(adapter=adapter)
+    try:
+        return _anlaufvorschlag(netz, adapter, U_bezug_kV, erg)
+    except Exception as exc:
+        erg.meldungen.append(Meldung(
+            FEHLER, f"Anlaufvorschlag abgebrochen ({type(exc).__name__}: {exc})."))
+        return erg
+
+
+def _anlaufvorschlag(netz, adapter, U_bezug_kV, erg: AnlaufErgebnis) -> AnlaufErgebnis:
+    ad = adapter if adapter is not None else netz_adapter.erzeuge_schutzstufen(netz)
+    erg.adapter = ad
+    if ad.topologie is None or not ad.topologie.ok or not ad.ok:
+        return erg
+    st = S._struktur(netz, ad, U_bezug_kV, [])
+    if st is None:
+        return erg
+    U = st["U"]
+    faelle = anlauffaelle(netz, ad, U)
+    if not faelle:
+        return erg
+    neu = {(s.element, s.stufe): s for s in ad.stufen}
+    angehoben = {}                  # (Element, Stufe) -> neuer Anregestrom bez. (nur durch den Anlauf)
+    k = de(KN.k_Anlauf_Strom, 1)
+
+    # 1. Motor selbst
+    for fall in faelle:
+        mid = fall.motor
+        if fall.abgefangen:
+            continue
+        p = ad.p_voll.get(mid, {})
+        IN = netz_adapter.nennstrom_A("motor", "Ip", p)
+        UN = netz.knoten[netz.elemente[mid].von].UN_kV
+        grenze = fall.grenze(mid)
+        s1 = neu.get((mid, "I> (50-1)"))
+        if s1 is not None and _anlauf_stufe(s1) and S.anregestrom_bez(s1, U) < grenze * (1 - KN.EPS_STROM):
+            soll_A = grenze * U / UN
+            f = S._aufrunden(soll_A / IN, KN.Raster_Faktor) if IN else None
+            s2 = neu.get((mid, "I>> (50-2)"))
+            I_max = _motor_I_max(p, "I> (50-1)")
+            if f is None:
+                erg.meldungen.append(Meldung(WARNUNG, f"{mid} I> (50-1): Nennstrom unbekannt, "
+                                                      f"Anlaufgrenze nicht setzbar.", (mid,)))
+            elif s2 is not None and s2.aktiv and f * IN >= s2.I_prim_A * (1 - KN.EPS_STROM):
+                erg.meldungen.append(Meldung(
+                    WARNUNG,
+                    f"{mid} I> (50-1): Für den Anlauf wären {de(f * IN, 0)} A nötig, das liegt "
+                    f"nicht unter 50-2 ({de(s2.I_prim_A, 0)} A). 50-1 bleibt. Abhilfe: 50-2 im "
+                    f"Motor-Tab prüfen oder den Anlauf im Gerät abfangen (Schalter am Motor).",
+                    (mid,)))
+            elif I_max is not None and f * IN > I_max * (1 + KN.EPS_STROM):
+                erg.meldungen.append(Meldung(
+                    WARNUNG, f"{mid} I> (50-1): {de(f * IN, 0)} A liegen über dem Einstellbereich "
+                             f"({de(I_max, 0)} A primär). 50-1 bleibt, Anlauf im Gerät abfangen.",
+                    (mid,)))
+            else:
+                _hebe(erg, neu, angehoben, netz, ad, mid, "I> (50-1)", "f_50_1", f, IN, U,
+                      f"Anlauf {mid}: {k} × Anlaufstrom {de(fall.I_anl_bez, 0)} A bez. = "
+                      f"{de(grenze, 0)} A bez.",
+                      f"{k} × Anlaufstrom {mid}")
+        sp = neu.get((mid, "Ip"))
+        if sp is not None and _anlauf_stufe(sp) and sp.kennlinie != UMZ:
+            _zeitfaktor_51(erg, neu, mid, sp, fall, grenze, U)
+
+    # 2. Stationen von unten nach oben
+    stationen = {}
+    for fall in faelle:
+        for i, eid in enumerate(fall.pfad[1:], start=1):
+            stationen[eid] = max(stationen.get(eid, 0), i)
+    for eid in sorted(stationen, key=lambda e: (stationen[e], e)):
+        e = netz.elemente[eid]
+        betroffen = [f for f in faelle if eid in f.pfad]
+        need, wegen, kurz = 0.0, "", ""
+        for f in betroffen:
+            if f.grenze(eid) > need:
+                need = f.grenze(eid)
+                plus = eid in f.zusatz_bez
+                wegen = (f"Anlauf {f.motor}: {k} × ({de(f.I_anl_bez, 0)} A Anlauf"
+                         + (f" + {de(f.zusatz_bez[eid], 0)} A übrige Motoren" if plus else "")
+                         + f") = {de(need, 0)} A bez.")
+                kurz = (f"{k} × (Anlaufstrom {f.motor} + Nennstrom übrige Motoren)" if plus
+                        else f"{k} × Anlaufstrom {f.motor}")
+            # nicht unter einem darunter angehobenen Wert
+            for unten in f.pfad[:f.pfad.index(eid)]:
+                for (ue, ust), I_u in angehoben.items():
+                    if ue == unten and I_u > need * (1 + KN.EPS_STROM):
+                        need = I_u
+                        wegen = f"nicht unter {ue} {ust} ({de(I_u, 0)} A bez., Anlauf angehoben)"
+                        kurz = f"nicht unter {ue} {ust} (Anlauf)"
+        stufen = [s for (ee, _st), s in neu.items() if ee == eid and _anlauf_stufe(s)]
+        if e.typ == "einspeisung":
+            for s in stufen:
+                if S.anregestrom_bez(s, U) < need * (1 - KN.EPS_STROM):
+                    erg.meldungen.append(Meldung(
+                        WARNUNG,
+                        f"{eid} {s.stufe} ({de(S.anregestrom_bez(s, U), 0)} A bez.) liegt unter der "
+                        f"Anlaufgrenze {de(need, 0)} A bez. ({wegen}). Der Wert des Netzbetreibers "
+                        f"wird nicht verändert: mit dem Netzbetreiber klären.", (eid,)))
+            continue
+        _station_anheben(erg, neu, angehoben, netz, ad, eid, stufen, need, wegen, kurz, U)
+
+    if erg.strom or erg.zeitfaktoren:
+        erg.adapter = replace(ad, stufen=[neu[(s.element, s.stufe)] for s in ad.stufen])
+    return erg
+
+
+def _motor_I_max(p: dict, stufe: str):
+    """Groesster einstellbarer Primaerstrom der Motorstufe (7SJ66, A sek. x Wandler), None = unbekannt."""
+    prim, sek = p.get("CT_Prim"), p.get("CT_Sek")
+    grenze = KN.Anlauf_I_sek_max.get(stufe)
+    if not (S._ist_zahl(prim) and S._ist_zahl(sek) and prim > 0 and sek > 0 and grenze):
+        return None
+    return grenze * sek * prim / sek          # Bereich skaliert mit dem Wandlernennstrom (1 A / 5 A)
+
+
+# Rundung des Primaerstroms wie im jeweiligen Rechenkern (calc_motor 0,1 A, calc_leitung 0,001 A,
+# calc_trafo 0,0001 A), damit Vorschlag und uebernommener Wert exakt gleich sind.
+_KERN_RUNDUNG = {"motor": 1, "leitung": 3, "trafo": 4}
+
+
+def _hebe(erg, neu, angehoben, netz, ad, eid, stufe, key, f, IN, U, grund, kurz) -> None:
+    s = neu[(eid, stufe)]
+    I_neu = round(f * IN, _KERN_RUNDUNG.get(netz.elemente[eid].typ, 6))
+    neu[(eid, stufe)] = replace(s, I_prim_A=I_neu)
+    angehoben[(eid, stufe)] = S.anregestrom_bez(neu[(eid, stufe)], U)
+    erg.strom.append(Stromvorschlag(eid, stufe, key, s.I_prim_A, I_neu, _faktor(s.I_prim_A, IN), f,
+                                    ANGEHOBEN, f"{grund} Faktor {de(f, 2)} × IN = {de(I_neu, 0)} A "
+                                               f"(bisher {de(s.I_prim_A, 0)} A)", kurz))
+
+
+def _station_anheben(erg, neu, angehoben, netz, ad, eid, stufen, need, wegen, kurz, U) -> None:
+    """I>-Stufen einer Station (Leitung, Trafo) auf need (bez.) anheben, Trafo mit einem Faktor."""
+    e = netz.elemente[eid]
+    p = ad.p_voll.get(eid, {})
+    zu_heben = [s for s in stufen
+                if netz_adapter.ANLAUF_PARAMETER.get(e.typ, {}).get(s.stufe)
+                and S.anregestrom_bez(s, U) < need * (1 - KN.EPS_STROM)]
+    if not zu_heben:
+        return
+    faktoren = {}                    # Schluessel -> noetiger Faktor
+    for s in zu_heben:
+        key = netz_adapter.ANLAUF_PARAMETER[e.typ][s.stufe]
+        IN = netz_adapter.nennstrom_A(e.typ, s.stufe, p)
+        if not IN:
+            erg.meldungen.append(Meldung(WARNUNG, f"{eid} {s.stufe}: Nennstrom unbekannt, "
+                                                  f"Anlaufgrenze nicht setzbar.", (eid,)))
+            continue
+        soll_A = need * U / s.UN_kV
+        faktoren[key] = max(faktoren.get(key, 0.0), S._aufrunden(soll_A / IN, KN.Raster_Faktor))
+    for key, f in faktoren.items():
+        betroffene = netz_adapter.stufen_des_parameters(e.typ, key)
+        f_max = min((KN.Faktor_max_Anlauf.get((e.typ, st), math.inf) for st in betroffene),
+                    default=math.inf)
+        if f > f_max + 1e-9:
+            erg.meldungen.append(Meldung(
+                WARNUNG,
+                f"{eid} {', '.join(betroffene)}: Für den Motoranlauf wären {de(f, 2)} × IN nötig "
+                f"({wegen}), einstellbar sind höchstens {de(f_max, 1)} × IN. Der Wert bleibt, die "
+                f"Stufe löst beim Anlauf aus. Abhilfe: Anlaufstrom begrenzen (Sanftanlauf, "
+                f"Umrichter) oder die Stufe außerhalb des Tools anders lösen.", (eid,)))
+            continue
+        for st in betroffene:
+            s = neu.get((eid, st))
+            if s is None or not _anlauf_stufe(s):
+                continue
+            IN = netz_adapter.nennstrom_A(e.typ, st, p)
+            if not IN or f * IN <= s.I_prim_A * (1 + KN.EPS_STROM):
+                continue
+            mit = "" if s in zu_heben else " (gemeinsamer Faktor beider Trafoseiten)"
+            _hebe(erg, neu, angehoben, netz, ad, eid, st, key, f, IN, U, f"{wegen}{mit}.", kurz)
+
+
+def _zeitfaktor_51(erg, neu, mid, s, fall, grenze, U) -> None:
+    """T der Motor-51 so, dass die Kennlinie beim Strom der Grenze nach t_anl + Reserve ausloest."""
+    if S.anregestrom_bez(s, U) >= grenze * (1 - KN.EPS_STROM):
+        return
+    t_ziel = fall.t_anl + KN.dt_Anlauf_Reserve
+    t = S.zeit_der_stufe(s, grenze, U)
+    if t is None or t >= t_ziel - KN.EPS_ZEIT or not S._ist_zahl(s.T_mult) or s.T_mult <= 0:
+        return
+    T_neu = S._aufrunden(s.T_mult * t_ziel / t, KN.T_Raster)       # t ist linear in T (IEC)
+    if T_neu > KN.T_51_max + 1e-9:
+        erg.meldungen.append(Meldung(
+            WARNUNG,
+            f"{mid} Ip (51): Damit die Kennlinie beim Anlauf ({de(grenze, 0)} A bez.) erst nach "
+            f"{de(t_ziel, 1)} s auslöst, wäre T = {de(T_neu, 2)} nötig, einstellbar sind höchstens "
+            f"{de(KN.T_51_max, 2)}. Abhilfe: Anlauf im Gerät abfangen (Schalter am Motor, "
+            f"dynamische Parameterumschaltung) oder 51 abschalten, wenn 49 die Überlast schützt.",
+            (mid,)))
+        return
+    s_neu = replace(s, T_mult=T_neu)
+    t_neu = S.zeit_der_stufe(s_neu, grenze, U)
+    neu[(mid, "Ip")] = s_neu
+    erg.zeitfaktoren.append(Zeitfaktorvorschlag(
+        mid, "Ip", netz_adapter.AMZ_ZEIT_PARAMETER["motor"]["Ip"], s.T_mult, T_neu, ANGEHOBEN,
+        f"Kennlinie über dem Anlaufpunkt: bei {de(grenze, 0)} A bez. ({de(KN.k_Anlauf_Strom, 1)} × "
+        f"Anlaufstrom) Auslösung nach {de(t_neu, 1)} s statt {de(t, 1)} s, nötig sind Anlaufzeit "
+        f"{de(fall.t_anl, 1)} s + {de(KN.dt_Anlauf_Reserve, 1)} s Reserve",
+        f"Kennlinie über Anlauf {mid} ({de(fall.t_anl, 1)} s + {de(KN.dt_Anlauf_Reserve, 1)} s)"))
 
 
 def _urteil_staffel(u, o, s, ist, soll, I_bez, text, art, ik_eigen, I_anl_bez) -> Stromstufenpruefung:
@@ -604,11 +935,19 @@ def gesamtvorschlag(netz, adapter=None, U_bezug_kV: float | None = None,
                     dt_soll: float = KN.dt_Staffel_soll, k_S: float = KN.k_S_Strom,
                     t_min: float = KN.t_Vorschlag_min,
                     untergrenzen: dict | None = None) -> GesamtVorschlag:
-    """Erst die I>>-Ansprechwerte, dann die Zeiten mit diesen Werten. Wirft nie."""
+    """
+    Erst die Anlaufgrenzen der I>-Stufen (anlaufvorschlag), dann die I>>-Ansprechwerte, dann
+    die Zeiten mit diesen Werten. Wirft nie.
+    """
     try:
-        strom = stromvorschlag(netz, adapter, U_bezug_kV, k_S)
+        an = anlaufvorschlag(netz, adapter, U_bezug_kV)
+        strom = stromvorschlag(netz, an.adapter if an.adapter is not None else adapter,
+                               U_bezug_kV, k_S)
+        strom.vorschlaege = list(an.strom) + list(strom.vorschlaege)
+        strom.zeitfaktoren = list(an.zeitfaktoren)
         erg = GesamtVorschlag(strom)
-        erg.meldungen += strom.meldungen + (strom.pruefung.meldungen if strom.pruefung else [])
+        erg.meldungen += (an.meldungen + strom.meldungen
+                          + (strom.pruefung.meldungen if strom.pruefung else []))
         if not strom.ok or strom.adapter is None:
             return erg
         erg.zeit = S.staffelvorschlag(netz, strom.adapter, strom.U_bezug_kV, dt_soll, t_min,

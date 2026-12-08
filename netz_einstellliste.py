@@ -109,6 +109,7 @@ class Aenderung:
     t_neu_s: float | None = None
     grund_strom: str = ""
     grund_zeit: str = ""
+    T_neu: float | None = None          # neuer Zeitfaktor einer AMZ-Stufe (Anlaufvorschlag, 08.12.2026)
 
 
 @dataclass(frozen=True)
@@ -137,10 +138,11 @@ class Zeile:
     begruendung: str = ""
     hinweis: str = ""                  # Bedingung fuer die Adresse, z. B. Projektierung am Geraet
     art: str = "Phase"                 # "Phase" oder "Erde"
+    T_neu: float | None = None         # neuer AMZ-Zeitfaktor (Anlaufvorschlag), nur bei Aenderung
 
     @property
     def geaendert(self) -> bool:
-        return self.I_neu_prim_A is not None or self.t_neu_s is not None
+        return self.I_neu_prim_A is not None or self.t_neu_s is not None or self.T_neu is not None
 
 
 @dataclass
@@ -166,27 +168,53 @@ def aus_gesamtvorschlag(vorschlag) -> dict:
     try:
         for v in vorschlag.strom.geaendert:
             out[(v.element, v.stufe)] = Aenderung(I_neu_A=v.I_neu_A, grund_strom=v.kurz or v.status)
+        for v in getattr(vorschlag.strom, "zeitfaktoren_geaendert", []):
+            alt = out.get((v.element, v.stufe), Aenderung())
+            out[(v.element, v.stufe)] = Aenderung(alt.I_neu_A, alt.t_neu_s, alt.grund_strom,
+                                                  v.kurz or v.grund, v.T_neu)
         if vorschlag.zeit is not None:
             for v in vorschlag.zeit.geaendert:
                 alt = out.get((v.element, v.stufe), Aenderung())
-                out[(v.element, v.stufe)] = Aenderung(alt.I_neu_A, v.t_neu_s, alt.grund_strom, v.grund)
+                out[(v.element, v.stufe)] = Aenderung(alt.I_neu_A, v.t_neu_s, alt.grund_strom, v.grund,
+                                                      alt.T_neu)
     except Exception:
         return {}
     return out
 
 
-def aus_ringvorschlag(vorschlag) -> dict:
-    """{(Element, Stufe): Aenderung} aus netz_ring.ringvorschlag. Wirft nie."""
+def aus_ringvorschlag(vorschlag, netz=None) -> dict:
+    """
+    {(Element, Stufe): Aenderung} aus netz_ring.ringvorschlag. Wirft nie.
+    netz (optional): fuer Faktoren, die mehrere Stufen setzen (Trafo f_I_Ph fuer I> OS und I> US),
+    bekommt auch die zweite Stufe ihren neuen Wert (Nennstrom aus dem Adapter).
+    """
     out = {}
     try:
+        p_voll = {}
+        if netz is not None:
+            p_voll = netz_adapter.erzeuge_schutzstufen(netz).p_voll
         for w in vorschlag.geaendert:
             alt = out.get((w.element, w.stufe), Aenderung())
             if w.art == "Strom":
                 if not w.IN_A:
                     continue
-                out[(w.element, w.stufe)] = Aenderung(w.neu * w.IN_A, alt.t_neu_s, w.kurz, alt.grund_zeit)
+                out[(w.element, w.stufe)] = Aenderung(w.neu * w.IN_A, alt.t_neu_s, w.kurz,
+                                                      alt.grund_zeit, alt.T_neu)
+                e = netz.elemente.get(w.element) if netz is not None else None
+                for st in (netz_adapter.stufen_des_parameters(e.typ, w.parameter) if e else []):
+                    if st == w.stufe:
+                        continue
+                    IN = netz_adapter.nennstrom_A(e.typ, st, p_voll.get(w.element, e.p))
+                    if IN:
+                        a2 = out.get((w.element, st), Aenderung())
+                        out[(w.element, st)] = Aenderung(w.neu * IN, a2.t_neu_s, w.kurz,
+                                                         a2.grund_zeit, a2.T_neu)
+            elif w.art == "Zeitfaktor":
+                out[(w.element, w.stufe)] = Aenderung(alt.I_neu_A, alt.t_neu_s, alt.grund_strom,
+                                                      w.kurz, w.neu)
             else:
-                out[(w.element, w.stufe)] = Aenderung(alt.I_neu_A, w.neu, alt.grund_strom, w.kurz)
+                out[(w.element, w.stufe)] = Aenderung(alt.I_neu_A, w.neu, alt.grund_strom, w.kurz,
+                                                      alt.T_neu)
     except Exception:
         return {}
     return out
@@ -250,6 +278,34 @@ def _hinweis(typ: str, stufe: str, adapter_hinweis: str = "") -> str:
     return ""
 
 
+# Anlauf im Motorgeraet abgefangen (Schalter am Motor, 08.12.2026): Die dynamische Parameterumschaltung
+# (Dynamic Cold Load Pickup) hebt 50-1 und 51 nach einer stromlosen Pause fuer eine einstellbare Zeit an.
+# SIPROTEC-4-Handbuch 7SJ61/62/64, Abschn. "Dynamic Cold Load Pickup": Adr. 1701 Ein, 1702 Start
+# Condition (No Current oder Breaker Contact), 1703 CB Open Time, 1704 Active Time, 1803/1804 50c-1,
+# 1805/1806 51c. Funktionsumfang Adr. 117. Fuer den 7SJ66 am Handbuch zu bestaetigen (offener Pruefpunkt).
+ANLAUF_DYN_ADRESSEN = "Adr. 117/1701 ff. (Dynamische Parameterumschaltung, am 7SJ66-Hdb. zu bestätigen)"
+
+
+def _anlauf_hinweis(typ: str, stufe: str, p: dict, ue) -> str:
+    """Hinweis fuer 50-1 und 51 eines Motors mit 'Anlauf im Geraet abgefangen'."""
+    if typ != "motor" or stufe not in ("I> (50-1)", "Ip"):
+        return ""
+    if str(p.get("anlauf_gesperrt", "nein")).lower() != "ja":
+        return ""
+    import konstanten_motor
+    import konstanten_netz as KN
+    I_anl = netz_adapter.anlaufstrom_A(p)
+    t_anl = p.get("t_Anlauf", konstanten_motor.t_Anlauf_def)
+    if I_anl is None or not _zahl(t_anl):
+        return f"Anlauf im Gerät abgefangen: {ANLAUF_DYN_ADRESSEN}."
+    I = KN.k_Anlauf_Strom * I_anl
+    sek = "" if ue is None else f" = {de(I / ue, 2)} A sek."
+    name = "50c-1 (Adr. 1803)" if stufe == "I> (50-1)" else "51c (Adr. 1805)"
+    return (f"Anlauf im Gerät abgefangen: im Anlauf {name} mindestens {de(I, 0)} A{sek} "
+            f"({de(KN.k_Anlauf_Strom, 1)} × Anlaufstrom), Active Time (Adr. 1704) mindestens "
+            f"{de(float(t_anl) + KN.dt_Anlauf_Reserve, 1)} s. {ANLAUF_DYN_ADRESSEN}.")
+
+
 def _erd_adressen(typ: str, s, p: dict) -> tuple:
     """(Adresse Ansprechwert, Adresse Zeit, Hinweis) einer Erdstufe. Nichts geraten."""
     fest = _ERD_ADRESSE_FEST.get(typ, {}).get(s.stufe, ("", ""))
@@ -306,7 +362,7 @@ def _erstelle(netz, adapter, aenderungen, liste, dt_soll) -> Einstellliste:
         if erde and e.typ == "trafo":
             IN = None                         # IE> bezieht sich nicht auf den Trafonennstrom
         a = aenderungen.get((s.element, s.stufe))
-        I_neu = t_neu = None
+        I_neu = t_neu = T_neu = None
         gruende = []
         if a is not None:
             benutzt.add((s.element, s.stufe))
@@ -318,6 +374,11 @@ def _erstelle(netz, adapter, aenderungen, liste, dt_soll) -> Einstellliste:
                 t_neu = float(a.t_neu_s)
                 if a.grund_zeit:
                     gruende.append(f"Zeit: {warum_zeit(a.grund_zeit, dt_soll)}")
+            T_a = getattr(a, "T_neu", None)
+            if _zahl(T_a) and _zahl(s.T_mult) and abs(T_a - s.T_mult) > 1e-6:
+                T_neu = float(T_a)
+                if a.grund_zeit:
+                    gruende.append(f"Zeitfaktor: {a.grund_zeit}")
         if erde:
             a_strom, a_zeit, hinweis = _erd_adressen(e.typ, s, p)
             liste.zeilen.append(Zeile(
@@ -344,7 +405,9 @@ def _erstelle(netz, adapter, aenderungen, liste, dt_soll) -> Einstellliste:
             I_neu_sek_A=None if I_neu is None or ue is None else I_neu / ue,
             faktor_neu_IN=None if I_neu is None or IN is None else I_neu / IN,
             t_neu_s=t_neu, begruendung=". ".join(gruende),
-            hinweis=_hinweis(e.typ, s.stufe, s.hinweis)))
+            hinweis=" ".join(h for h in (_hinweis(e.typ, s.stufe, s.hinweis),
+                                         _anlauf_hinweis(e.typ, s.stufe, p, ue)) if h),
+            T_neu=T_neu))
     topo = ad.topologie
     reihenfolge = {z.element: i for i, z in enumerate(liste.zeilen)}
     liste.zeilen.sort(key=lambda z: (z.art != "Phase", _tiefe(topo, z.element), z.element,
@@ -385,6 +448,7 @@ def als_tabelle(liste: Einstellliste, mit_vorschlag: bool | None = None) -> list
                 "geändert": "ja" if z.geaendert else "",
                 "I prim. neu [A]": _z(z.I_neu_prim_A, 1), "I sek. neu [A]": _z(z.I_neu_sek_A, 2),
                 "x IN neu": _z(z.faktor_neu_IN, 2), "t neu [s]": _z(z.t_neu_s, 2),
+                "T-Mult. neu": _z(z.T_neu, 2),
                 "Begründung": z.begruendung,
             })
         zeile.update({"Adresse Ansprechwert": z.adresse_strom, "Adresse Zeit": z.adresse_zeit,
@@ -487,7 +551,8 @@ def _grund_aus_merkfeldern(e, stufe: str, strom_anders: bool, zeit_anders: bool)
     if strom_anders and k_strom and netz_herkunft.grund(e.p, k_strom):
         teile.append(f"Ansprechwert: {netz_herkunft.grund(e.p, k_strom)}")
     if zeit_anders and k_zeit and netz_herkunft.grund(e.p, k_zeit):
-        teile.append(f"Zeit: {netz_herkunft.grund(e.p, k_zeit)}")
+        amz = k_zeit in netz_adapter.AMZ_ZEIT_PARAMETER.get(e.typ, {}).values()
+        teile.append(f"{'Zeitfaktor' if amz else 'Zeit'}: {netz_herkunft.grund(e.p, k_zeit)}")
     if teile:
         return ". ".join(teile)
     # Abweichung aus anderen Daten (z. B. Wandler oder Sn im Parameter-Editor geaendert)
@@ -566,13 +631,18 @@ def _uebersicht(netz, liste, adapter, rollen) -> list:
             faktor = z.faktor_neu_IN if z.I_neu_prim_A is not None else z.faktor_IN
             sek = z.I_neu_sek_A if z.I_neu_prim_A is not None else z.I_sek_A
             t = z.t_neu_s if z.t_neu_s is not None else z.t_s
-            if z.T_mult is not None and z.kennlinie != UMZ_TEXT:
-                zeit = f"T = {de(z.T_mult, 2)} · {z.kennlinie}"
+            T = z.T_neu if z.T_neu is not None else z.T_mult
+            amz = z.T_mult is not None and z.kennlinie != UMZ_TEXT
+            if amz:
+                zeit = f"T = {de(T, 2)} · {z.kennlinie}"
             else:
                 zeit = "–" if t is None else f"{de(t, 2)} s"
             s_tab = tab.get((eid, z.stufe))
             strom_anders = s_tab is not None and _anders(I, s_tab.I_prim_A)
-            zeit_anders = s_tab is not None and _anders(t, s_tab.t_s)
+            if amz:
+                zeit_anders = s_tab is not None and _anders(T, s_tab.T_mult)
+            else:
+                zeit_anders = s_tab is not None and _anders(t, s_tab.t_s)
             if e.typ == "einspeisung":
                 vergleich, strom_anders, zeit_anders = "Vorgabe Netzbetreiber", False, False
             elif s_tab is None:
@@ -583,7 +653,9 @@ def _uebersicht(netz, liste, adapter, rollen) -> list:
                 teile = []
                 if strom_anders:
                     teile.append(f"{de(s_tab.I_prim_A, 0)} A → {de(I, 0)} A")
-                if zeit_anders:
+                if zeit_anders and amz:
+                    teile.append(f"T {de(s_tab.T_mult, 2)} → {de(T, 2)}")
+                elif zeit_anders:
                     teile.append(f"{de(s_tab.t_s, 2)} s → {de(t, 2)} s")
                 vergleich = ", ".join(teile)
             abweichung = strom_anders or zeit_anders

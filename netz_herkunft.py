@@ -123,8 +123,10 @@ def von_hand(p_alt: dict, p_neu: dict) -> dict:
 def schluessel_der_stufe(typ: str, stufe: str) -> tuple:
     """(Strom-Schluessel, Zeit-Schluessel) einer Stufe, je None wenn das Netz ihn nicht setzt."""
     strom = (netz_adapter.STROM_PARAMETER.get(typ, {}).get(stufe)
+             or netz_adapter.ANLAUF_PARAMETER.get(typ, {}).get(stufe)
              or netz_adapter.ERD_STROM_PARAMETER.get(typ, {}).get(stufe))
     zeit = (netz_adapter.ZEIT_PARAMETER.get(typ, {}).get(stufe)
+            or netz_adapter.AMZ_ZEIT_PARAMETER.get(typ, {}).get(stufe)
             or netz_adapter.ERD_ZEIT_PARAMETER.get(typ, {}).get(stufe))
     return strom, zeit
 
@@ -145,6 +147,8 @@ def gruende_aus_aenderungen(netz: Netz, aenderungen: dict, dt_soll: float) -> di
             out.setdefault(eid, {})[k_strom] = a.grund_strom
         if k_zeit and a.t_neu_s is not None and a.grund_zeit:
             out.setdefault(eid, {})[k_zeit] = netz_einstellliste.warum_zeit(a.grund_zeit, dt_soll)
+        if k_zeit and getattr(a, "T_neu", None) is not None and a.grund_zeit:
+            out.setdefault(eid, {})[k_zeit] = a.grund_zeit        # Zeitfaktor der AMZ-Stufe
     return out
 
 

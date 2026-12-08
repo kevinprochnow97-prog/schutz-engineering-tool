@@ -146,9 +146,15 @@ die Gegenprüfung des Vorschlags selbst (Test `test_konsistenz_mit_vorschlag`).
   eigener Abschnitt.
 - Gelb „I>> nicht stromgestaffelt, nur über die Zeit selektiv“ ist bei kurzen Kabeln normal und
   verhindert die Freigabe nicht.
-- Stand 08.12.2026 sind alle drei Beispielnetze „nicht freigegeben“, und zwar wegen des
-  Motoranlaufs (M1 Ip, M1 50-1, L1 Iph> unter 1,2 × Anlaufstrom), im Ring mit berechneten Ik
-  zusätzlich wegen des Netzbetreibers. Das ist der offene Punkt Motoranlauf (Checkliste 4e), kein
-  Fehler der Freigabe.
+- Ist-Werte der Beispielnetze sind „nicht freigegeben“ (Tab-Werte nicht gestaffelt, Motoranlauf).
+  Seit dem Anlaufvorschlag (08.12.2026, `tool_vorgabe_stromstaffelung.md` Abschnitt 8) sind
+  Referenz- und Erdfehler-Beispiel mit Staffel- (und Erd-)vorschlag „freigegeben mit Hinweisen“
+  (nur T1 gegen den Netzbetreiber 0,20 s). Der Ring mit berechneten Ik bleibt rot gegen den
+  Netzbetreiber (Befund 01.12.2026).
+
+**Zeitfaktor (08.12.2026):** Der Anlaufvorschlag ändert bei der Motor-51 den Zeitfaktor T. Die Liste
+hat dafür die Spalte „T-Mult. neu“, die Übersicht zeigt „T 0,50 → 2,23“, der Grund steht als
+„Zeitfaktor: …“. Bei „Anlauf im Gerät abgefangen“ nennt die Spalte Hinweis an 50-1 und 51 die Werte
+der dynamischen Parameterumschaltung (50c-1, 51c, Active Time).
 
 **Tests:** `test_netz_freigabe.py`, UI: `test_tab_netz.py::test_einstellliste_freigabe`.

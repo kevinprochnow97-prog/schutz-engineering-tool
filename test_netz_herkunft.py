@@ -97,15 +97,23 @@ def test_staffelvorschlag():
     vor = SS.gesamtvorschlag(n, dt_soll=0.30)
     aend = L.aus_gesamtvorschlag(vor)
     bl = _pruefe_uebernahme(n, vor.parameter_je_element(), aend)
-    assert sum(b.abweichungen for b in bl) == 11                 # 3 Ansprechwerte + 8 Zeiten
+    # 5 Ansprechwerte + 8 Zeiten + 1 Zeitfaktor (seit 08.12.2026 mit Motoranlauf)
+    assert sum(b.abweichungen for b in bl) == 14
     t1 = next(b for b in bl if b.element == "T1")
     z = next(z for z in t1.zeilen if z.stufe == "I> OS")
     assert z.tab_netz == "0,50 s → 1,00 s" and z.grund.startswith("Zeit: 0,30 s über T1 (US)")
     z = next(z for z in t1.zeilen if z.stufe == "I>> OS")
     assert z.tab_netz == "1211 A → 1442 A" and "1,2 × Ik max hinter T1 (US)" in z.grund
-    m1 = next(b for b in bl if b.element == "M1")
-    assert m1.abweichungen == 0 and all(z.tab_netz == L.WIE_TAB for z in m1.zeilen)
-    print("Staffelvorschlag OK: Tab-Werte zurück, 11 Werte mit Grund.")
+    m1 = {z.stufe: z for b in bl if b.element == "M1" for z in b.zeilen}
+    assert m1["I> (50-1)"].tab_netz == "342 A → 904 A"
+    assert m1["I> (50-1)"].grund == "Ansprechwert: 1,2 × Anlaufstrom M1"
+    assert m1["Ip"].tab_netz == "T 0,50 → 2,23" and m1["Ip"].grund.startswith(
+        "Zeitfaktor: Kennlinie über Anlauf M1 (8,0 s + 1,0 s)")
+    assert m1["I>> (50-2)"].tab_netz == L.WIE_TAB
+    l1 = {z.stufe: z for b in bl if b.element == "L1" for z in b.zeilen}
+    assert l1["Iph>"].tab_netz == "360 A → 906 A, 0,50 s → 0,80 s"
+    assert l1["Iph>"].grund.startswith("Ansprechwert: nicht unter M1 I> (50-1) (Anlauf)")
+    print("Staffelvorschlag OK: Tab-Werte zurück, 14 Werte mit Grund.")
 
 
 def test_ringvorschlag():
@@ -196,13 +204,13 @@ def test_offener_vorschlag():
     n = _netz()
     vor = SS.gesamtvorschlag(n, dt_soll=0.30)
     bl = _bloecke(n, L.aus_gesamtvorschlag(vor))
-    assert sum(b.abweichungen for b in bl) == 11
+    assert sum(b.abweichungen for b in bl) == 14
     offen = [z for b in bl for z in b.zeilen if z.status == L.STATUS_VORSCHLAG]
-    assert len(offen) == 9 and all(z.abweichung for z in offen)  # 9 Stufen, 11 Werte
+    assert len(offen) == 11 and all(z.abweichung for z in offen)  # 11 Stufen, 14 Werte
     s = L.zusammenfassung(bl)
-    assert s.startswith("4 von 6 Geräten weichen") and "11 Werte stammen" in s
+    assert s.startswith("5 von 6 Geräten weichen") and "14 Werte stammen" in s
     assert not any(H.ist_merkfeld(k) for e in n.elemente.values() for k in e.p)   # Modell unberuehrt
-    print("Offener Vorschlag OK: 11 Werte, Modell unverändert.")
+    print("Offener Vorschlag OK: 14 Werte, Modell unverändert.")
 
 
 # ── 8. Ausgabe und Robustheit ────────────────────────────────────────────────

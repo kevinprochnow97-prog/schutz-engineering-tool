@@ -263,14 +263,16 @@ def test_gesamtvorschlag():
     assert p.status == S.GELB and abs(p.dt_s - 0.2) < 1e-9
     assert rein.pruefung.pruefung("T1 (OS)", "E1").status == S.ROT
     assert "bereits berücksichtigt" in _meldungen(gesamt, WARNUNG)
-    # Gegenpruefung Strom hat keine roten Zeilen
-    assert S.ROT not in {p.status for p in gesamt.strom.pruefung.pruefungen if p.art != "Anlauf"}
-    # Beide Vorschlagsarten in einem Parametersatz
+    # Gegenpruefung Strom hat keine roten Zeilen, seit 08.12.2026 auch beim Anlauf nicht mehr
+    assert S.ROT not in {p.status for p in gesamt.strom.pruefung.pruefungen}
+    # Alle Vorschlagsarten in einem Parametersatz
     pe = gesamt.parameter_je_element()
     assert pe["L2"] == {"iph_hh": 5.67, "t_iph_h": 1.1, "t_iph_hh": 0.4}
     assert pe["T1"]["f_I_Ph_HH_OS"] == 13.74 and pe["T1"]["t_I_Ph"] == 1.0
-    assert len(gesamt.strom.geaendert) == 3 and len(gesamt.zeit.geaendert) == 8
-    assert len(gesamt.geaendert) == 11
+    # Anlauf (Handrechnung in test_netz_anlauf.py): M1 50-1 6,61 x IN, 51 T = 2,23, L1 Iph> 3,02 x IN
+    assert pe["M1"] == {"f_50_1": 6.61, "T_51": 2.23} and pe["L1"]["iph_h"] == 3.02
+    assert len(gesamt.strom.geaendert) == 5 and len(gesamt.zeit.geaendert) == 8
+    assert len(gesamt.strom.zeitfaktoren_geaendert) == 1 and len(gesamt.geaendert) == 14
     print("Gesamtvorschlag OK: T1 (OS) 1,0 s statt 1,7 s, Abstand zum Netzbetreiber 0,2 s.")
 
 
@@ -287,10 +289,15 @@ def test_uebernahme_und_zweiter_lauf():
     # Die Rechenkerne liefern jetzt genau die vorgeschlagenen Ansprechwerte
     for v in gesamt.strom.vorschlaege:
         assert abs(stufen[(v.element, v.stufe)].I_prim_A - v.I_neu_A) < 1e-2, (v.element, v.stufe)
+    for v in gesamt.strom.zeitfaktoren:
+        assert abs(stufen[(v.element, v.stufe)].T_mult - v.T_neu) < 1e-9, (v.element, v.stufe)
     zweit = SS.gesamtvorschlag(n)
-    assert not zweit.strom.geaendert and not zweit.zeit.geaendert
+    assert not zweit.strom.geaendert and not zweit.zeit.geaendert and not zweit.geaendert
+    # Die I>>-Stromstaffelung meldet "bleibt", der Anlaufvorschlag hat nichts mehr anzuheben
+    hh = [v for v in gesamt.strom.vorschlaege if ">>" in v.stufe]
     assert [v.status for v in zweit.strom.vorschlaege] == [
-        ("bleibt" if v.status == SS.ANGEHOBEN else v.status) for v in gesamt.strom.vorschlaege]
+        ("bleibt" if v.status == SS.ANGEHOBEN else v.status) for v in hh]
+    assert S.ROT not in {p.status for p in zweit.strom.pruefung.pruefungen}
     pr = S.pruefe_selektivitaet(n)
     assert [p.status for p in pr.pruefungen].count(S.GELB) == 1 and S.ROT not in {p.status for p in pr.pruefungen}
     print("Übernahme OK: Rechenkerne liefern die Vorschlagswerte, zweiter Lauf ohne Änderung.")
@@ -495,11 +502,13 @@ def test_anlaufpruefung():
     assert "löst nach 0,50 s aus" in p.text and "Anlaufzeit 8,0 s" in p.text
     assert not any(x.art == "Anlauf" and ">>" in x.stufe_oben for x in SS.pruefe_strom(n).pruefungen)
     assert n.to_dict() == vorher                                           # nur Pruefung
-    # Schalter am Motor: gilt nur fuer 50-1 des Motors, nicht fuer die Leitung und nicht fuer Ip
+    # Schalter am Motor (seit 08.12.2026 "Anlauf im Geraet abgefangen"): gilt fuer 50-1 UND 51
+    # des Motors (dynamische Parameterumschaltung), nicht fuer die Leitung (anderes Geraet)
     _p_aendern(n, "M1", anlauf_gesperrt="ja")
     a = anl(n)
-    assert a[("M1", "I> (50-1)")].status == S.OK and "gesperrt" in a[("M1", "I> (50-1)")].text
-    assert a[("M1", "Ip")].status == S.ROT and a[("L1", "Iph>")].status == S.ROT
+    for st in ("I> (50-1)", "Ip"):
+        assert a[("M1", st)].status == S.OK and "abgefangen" in a[("M1", st)].text
+    assert a[("L1", "Iph>")].status == S.ROT
     _p_aendern(n, "M1", anlauf_gesperrt="nein")
     assert anl(n)[("M1", "I> (50-1)")].status == S.ROT
     # Leitung anheben: knapp (gelb), dann ueber der Marge (ok); Zeit ueber Anlaufzeit (ok)
@@ -507,14 +516,18 @@ def test_anlaufpruefung():
     assert anl(n)[("L1", "Iph>")].status == S.GELB
     _p_aendern(n, "L1", iph_h=3.2)                                         # 960 A
     assert anl(n)[("L1", "Iph>")].status == S.OK
-    _p_aendern(n, "L1", iph_h=1.2, t_iph_h=9.0)                            # regt an, loest nach 9 s (Anlauf 8 s)
+    # Zeitkriterium seit 08.12.2026: Anlaufzeit + dt_Anlauf_Reserve (8 s + 1 s, NPAG C9 4.1.1)
+    _p_aendern(n, "L1", iph_h=1.2, t_iph_h=9.0)                            # regt an, loest nach 9 s
     assert anl(n)[("L1", "Iph>")].status == S.OK and "erst nach 9,0 s" in anl(n)[("L1", "Iph>")].text
+    _p_aendern(n, "L1", t_iph_h=8.9)                                       # 8,9 s: unter 8 s + 1 s
+    assert anl(n)[("L1", "Iph>")].status == S.ROT
+    _p_aendern(n, "L1", t_iph_h=9.0)
     # Motor ausgeschaltet oder kein Motor: keine Zeilen. Unsinn im Parameter wirft nie.
     _p_aendern(n, "M1", anlauf_gesperrt="vielleicht", t_Anlauf="x")
     assert anl(n)[("L1", "Iph>")].status == S.OK
     n.element_aendern("M1", zustand="aus")
     assert anl(n) == {}
-    print("Anlaufpruefung OK: ROT/GELB/OK, Schalter nur fuer 50-1 des Motors, Modell unveraendert.")
+    print("Anlaufpruefung OK: ROT/GELB/OK, Schalter fuer 50-1 und 51 des Motors, Modell unveraendert.")
 
 
 if __name__ == "__main__":

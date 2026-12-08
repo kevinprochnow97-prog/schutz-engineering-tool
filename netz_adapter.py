@@ -133,6 +133,25 @@ STROM_PARAMETER = {
     "motor":   {"I>> (50-2)": "f_50_2"},
 }
 
+# I>-Stufen, die der ANLAUFVORSCHLAG (netz_stromstaffel, 08.12.2026) anhebt: Stufe -> Faktor x IN.
+# Bewusst getrennt von STROM_PARAMETER (die Stromstaffelung der I>>-Stufen soll sie nicht anfassen).
+# Beim Trafo gilt ein Faktor f_I_Ph fuer beide Seiten (calc_trafo.schutz_5051_phase): wird er
+# angehoben, aendern sich I> OS und I> US zusammen.
+ANLAUF_PARAMETER = {
+    "trafo":   {"I> OS": "f_I_Ph", "I> US": "f_I_Ph"},
+    "leitung": {"Iph>": "iph_h"},
+    "motor":   {"I> (50-1)": "f_50_1", "Ip": "f_51"},
+}
+# Zeitfaktor der AMZ-Stufen (Anlaufvorschlag hebt T der Motor-51 ueber den Anlaufpunkt).
+AMZ_ZEIT_PARAMETER = {
+    "motor":   {"Ip": "T_51"},
+}
+
+
+def stufen_des_parameters(typ: str, schluessel: str) -> list:
+    """Alle I>-Stufen, die denselben Faktor nutzen (Trafo: I> OS und I> US)."""
+    return [st for st, k in ANLAUF_PARAMETER.get(typ, {}).items() if k == schluessel]
+
 
 def nennstrom_A(typ: str, stufe: str, p: dict):
     """
